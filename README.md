@@ -1,0 +1,127 @@
+<div align="center">
+
+```
+ ██ ███ █   ███  ██  █  ██       ██  █  ██  ██  ██   █  █ █
+█    █  █    █  █   █ █ █ █     █   █ █ █ █ █ █ █ █ █ █ █ █
+ █   █  █    █  █   █ █ █ █      █  ███ █ █ █ █ ██  █ █  █
+  █  █  █    █  █   █ █ █ █       █ █ █ █ █ █ █ █ █ █ █ █ █
+██  ███ ███ ███  ██  █  █ █     ██  █ █ █ █ ██  ██   █  █ █
+```
+
+**A sandbox for building and breaking computers.**
+
+[**▶ Play it in your browser**](https://farzad-chatrsimab.github.io/silicon-sandbox/)
+
+</div>
+
+---
+
+Silicon Sandbox is an open-ended, 8-bit retro playground where you build, break and tinker with computers to
+understand how they work. It is not a course and it has no levels: it is a construction toy and a circuit simulator
+in one. Drop parts onto a motherboard, wire them up, flip the power switch and watch what happens.
+
+<!-- Screenshot / GIF placeholder: replace with a capture of the prebuilt computer running. -->
+<p align="center"><em>[ screenshot coming soon ]</em></p>
+
+## Features
+
+- **The board is the machine.** The simulation runs whatever you actually built and wired: two RAM chips at different
+  addresses, a missing clock, three displays, a bus wired to the wrong place.
+- **Breaking things is a feature.** Unplug wires mid-run, pull the RAM, overclock, flip bits, inject faults. The
+  machine fails realistically and the diagnostics panel explains why.
+- **Inspect everything.** Click any part, wire, register or byte to see what it is, what it is doing right now and
+  why it matters.
+- **Zoom through abstraction levels:** system view → inside the CPU → logic gates.
+- **A real (tiny) CPU:** an original 8-bit educational processor with visible, editable microcode.
+- **Assembler and editor** with syntax highlighting, inline errors and a machine-code view.
+- **Tinkering tools:** probes, logic analyzer, breakpoints, rewind, fault injection, Microcode Lab.
+- **Custom chips:** package a group of parts into your own chip, give it a pixel icon and reuse it.
+- **Share builds** as a link and remix other people's.
+- **Optional learning layers:** Field Guide, starter scenarios, challenges, live narration, discoveries.
+- **Chiptune sound effects, a CRT mode and palette themes.**
+
+## Tech stack
+
+| Area            | Choice                                                             |
+| --------------- | ------------------------------------------------------------------ |
+| Build           | Vite 8 (static output)                                             |
+| Language        | TypeScript 6 (strict)                                              |
+| UI              | Svelte 5 with runes (no SvelteKit)                                 |
+| Board rendering | HTML Canvas 2D, pixel-perfect, hand-written hit-testing and wiring |
+| Simulation      | Pure TypeScript engine in a Web Worker (typed message protocol)    |
+| Code editor     | CodeMirror 6 with a custom assembly language mode                  |
+| Persistence     | IndexedDB (idb-keyval), localStorage, lz-string share links        |
+| Audio           | Web Audio API, synthesised on the fly                              |
+| Fonts           | Press Start 2P, Pixelify Sans, VT323 (self-hosted, OFL)            |
+| Tests           | Vitest (engine, assembler, compiler) and Playwright (end-to-end)   |
+| Quality         | ESLint, Prettier, svelte-check                                     |
+
+## Run it locally
+
+You need Node.js 24 LTS (`nvm use` reads `.nvmrc`) and npm.
+
+```bash
+npm install
+npm run dev
+```
+
+Then open http://localhost:5173/silicon-sandbox/.
+
+| Script             | What it does                        |
+| ------------------ | ----------------------------------- |
+| `npm run dev`      | Dev server with hot reload          |
+| `npm run build`    | Production build into `dist/`       |
+| `npm run preview`  | Serve the production build locally  |
+| `npm test`         | Unit tests (Vitest)                 |
+| `npm run test:e2e` | End-to-end smoke tests (Playwright) |
+| `npm run lint`     | ESLint and Prettier check           |
+| `npm run format`   | Format all files                    |
+| `npm run check`    | Type-check Svelte and TypeScript    |
+
+The first time you run the end-to-end tests, install a browser with `npx playwright install chromium`.
+
+## Deploy to GitHub Pages
+
+Every push to `main` runs `.github/workflows/deploy.yml`, which installs, lints, type-checks, tests, builds and
+publishes `dist/` to GitHub Pages.
+
+**One-time setup:** in your repository go to **Settings → Pages → Build and deployment → Source** and choose
+**GitHub Actions**. The site then appears at `https://<username>.github.io/silicon-sandbox/`.
+
+If you fork the project under a different repository name, change `base` in `vite.config.ts` to match.
+
+## The SS-8 CPU at a glance
+
+8-bit data, 8-bit addresses (256 bytes of memory), a separate 256-port I/O space, registers A, B, PC, SP, IR and
+FLAGS (C, Z, N). One-byte opcodes with an optional one-byte operand. Full details in [docs/ISA.md](docs/ISA.md).
+
+| Group      | Instructions                                                                 |
+| ---------- | ---------------------------------------------------------------------------- |
+| Control    | `NOP` `HLT`                                                                  |
+| Load/store | `LDI n` `LDA a` `LDA [B]` `LDA B` `LDB a` `LDB #n` `LDB A` `STA a` `STA [B]` |
+| ALU        | `ADD` `SUB` `AND` `OR` `XOR` `CMP` (with `B` or `#n`), `NOT` `SHL` `SHR`     |
+| Jumps      | `JMP a` `JZ a` `JNZ a` `JC a` `CALL a` `RET`                                 |
+| Stack      | `PUSH A/B/F` `POP A/B/F`                                                     |
+| I/O        | `IN p` `OUT p`                                                               |
+
+Default memory map: ROM `00–7F`, RAM `80–EF`, memory-mapped devices `F0–FF`; see
+[docs/MEMORY_MAP.md](docs/MEMORY_MAP.md).
+
+## Roadmap
+
+- [x] Phase 1: scaffold, palette, boot screen, start menu, deployment
+- [ ] Phase 2: engine core (compiler, CPU, microcode, buses, assembler)
+- [ ] Phase 3: canvas sandbox (drawer, wiring, inspector, undo/redo, save/share)
+- [ ] Phase 4: running and visualising (worker, stepping, packets, rewind)
+- [ ] Phase 5: zoom levels, logic gates, custom chips
+- [ ] Phase 6: tinkering tools, Microcode Lab, code editor, example programs
+- [ ] Phase 7: Field Guide, scenarios, challenges, narration, discoveries
+- [ ] Phase 8: sound, CRT, accessibility, mobile, polish
+
+## Contributing
+
+Contributions are welcome! Read [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+## License
+
+[MIT](LICENSE). Fonts are licensed under the SIL Open Font License; see [LICENSE-FONTS.md](LICENSE-FONTS.md).
