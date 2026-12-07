@@ -110,7 +110,7 @@ Default memory map: ROM `00–7F`, RAM `80–EF`, memory-mapped devices `F0–FF
 ## Roadmap
 
 - [x] Phase 1: scaffold, palette, boot screen, start menu, deployment
-- [ ] Phase 2: engine core (compiler, CPU, microcode, buses, assembler)
+- [x] Phase 2: engine core (compiler, CPU, microcode, buses, assembler)
 - [ ] Phase 3: canvas sandbox (drawer, wiring, inspector, undo/redo, save/share)
 - [ ] Phase 4: running and visualising (worker, stepping, packets, rewind)
 - [ ] Phase 5: zoom levels, logic gates, custom chips
@@ -121,6 +121,7 @@ Default memory map: ROM `00–7F`, RAM `80–EF`, memory-mapped devices `F0–FF
 ## Contributing
 
 Contributions are welcome! Read [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md).
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how the engine and the app fit together.
 
 ## License
 
