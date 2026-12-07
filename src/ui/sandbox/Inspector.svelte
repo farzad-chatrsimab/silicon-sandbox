@@ -23,16 +23,20 @@
     UpdateNote,
   } from '../state/commands';
   import { doc, selectionSize } from '../state/doc.svelte';
+  import { sim } from '../state/sim.svelte';
   import { toast } from '../state/toast.svelte';
   import { explain } from './explain';
+  import LivePanel from './LivePanel.svelte';
   import { partPreview } from './preview';
 
   interface Props {
     controller: BoardController;
     /** Bumped to move keyboard focus into the inspector (double-click on a part or note). */
     focusToken?: number;
+    /** Start typing into a keyboard part. */
+    ontype?: (id: string) => void;
   }
-  let { controller: ctl, focusToken = 0 }: Props = $props();
+  let { controller: ctl, focusToken = 0, ontype }: Props = $props();
 
   let root: HTMLElement;
   let showExplain = $state(false);
@@ -69,7 +73,7 @@
 
   const many = $derived(selectionSize(doc.selection) > 1 ? doc.selection : null);
 
-  const partProblems = $derived(part ? doc.diagnostics.filter((d) => d.parts?.includes(part.id)) : []);
+  const partProblems = $derived(part ? sim.problems.filter((d) => d.parts?.includes(part.id)) : []);
 
   const ports = $derived.by(() => {
     void doc.version;
@@ -379,6 +383,8 @@
         {/each}
       </section>
     {/if}
+
+    <LivePanel id={part.id} type={part.type} props={part.props} {ontype} />
 
     <section class="fields">
       <label class="field">

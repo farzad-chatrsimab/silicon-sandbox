@@ -1,12 +1,13 @@
 <script lang="ts">
   import { sfx } from '../../audio/sfx';
-  import type { Diagnostic } from '../../engine';
+  import type { Diagnostic, RuntimeDiagnostic } from '../../engine';
   import type { BoardController } from '../board/controller.svelte';
   import { DEFAULT_ZOOM } from '../board/camera';
   import Icon from '../components/Icon.svelte';
   import { href } from '../route';
   import { doc } from '../state/doc.svelte';
   import { settings } from '../state/settings.svelte';
+  import { sim } from '../state/sim.svelte';
 
   interface Props {
     controller: BoardController;
@@ -33,7 +34,9 @@
   let problemsBox: HTMLElement | undefined = $state();
 
   const ORDER = { error: 0, warning: 1, info: 2 } as const;
-  const problems = $derived([...doc.diagnostics].sort((a, b) => ORDER[a.severity] - ORDER[b.severity]));
+  const problems = $derived([...sim.problems].sort((a, b) => ORDER[a.severity] - ORDER[b.severity]));
+  /** How often a problem seen while running happened. */
+  const seen = (d: Diagnostic) => ('count' in d ? (d as RuntimeDiagnostic).count : 0);
   const errors = $derived(problems.filter((d) => d.severity === 'error').length);
   const warnings = $derived(problems.filter((d) => d.severity === 'warning').length);
   const count = $derived(errors + warnings);
@@ -117,6 +120,9 @@
                   <span class="txt">
                     <b>{d.title}</b>
                     <span>{d.detail}</span>
+                    {#if seen(d)}<span class="seen">
+                        While running{seen(d) > 1 ? `, ${seen(d)} times` : ''}
+                      </span>{/if}
                     {#if d.fix}<span class="fix">Fix: {d.fix}</span>{/if}
                   </span>
                 </button>
@@ -297,6 +303,9 @@
   }
   .fix {
     color: var(--ui-ok);
+  }
+  .seen {
+    color: var(--ui-info);
   }
   .ok {
     margin: 0;

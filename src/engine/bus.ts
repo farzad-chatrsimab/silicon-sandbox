@@ -212,10 +212,16 @@ export class BusFabric {
     if (w) for (const fn of w) fn(value);
   }
 
-  private strobe(m: BusMaster, flags: number): void {
+  private strobe(m: BusMaster, flags: number, to = ''): void {
     if (m.ctrlNet < 0) return;
     this.ctrlLines[m.ctrlNet] = flags;
-    this.mark(m.ctrlNet, flags, 'ctrl', m.id, '');
+    this.mark(m.ctrlNet, flags, 'ctrl', m.id, to);
+  }
+
+  /** The device that decodes an address (the first powered one), for showing where it went. */
+  private selected(list: readonly Responder[]): string {
+    for (const r of list) if (r.dev.isPowered()) return r.dev.id;
+    return '';
   }
 
   /** The master's MAR drives the address bus. */
@@ -246,9 +252,10 @@ export class BusFabric {
       return 0xff;
     }
     const a = this.fault(m.addrNet, addr);
-    this.mark(m.addrNet, a, 'addr', m.id, '');
-    this.strobe(m, CTRL_RD | (space === 'io' ? CTRL_IO : 0));
     const list = (space === 'mem' ? m.mem : m.io)[a]!;
+    const target = this.selected(list);
+    this.mark(m.addrNet, a, 'addr', m.id, target);
+    this.strobe(m, CTRL_RD | (space === 'io' ? CTRL_IO : 0), target);
 
     // Fast path: exactly one powered device answers on the right wire.
     if (list.length === 1) {
@@ -298,9 +305,10 @@ export class BusFabric {
     }
     const a = this.fault(m.addrNet, addr);
     const v = this.fault(m.dataNet, value);
-    this.mark(m.addrNet, a, 'addr', m.id, '');
-    this.strobe(m, CTRL_WR | (space === 'io' ? CTRL_IO : 0));
     const list = (space === 'mem' ? m.mem : m.io)[a]!;
+    const target = this.selected(list);
+    this.mark(m.addrNet, a, 'addr', m.id, target);
+    this.strobe(m, CTRL_WR | (space === 'io' ? CTRL_IO : 0), target);
     let to = '';
     let receivers = 0;
     for (const r of list) {

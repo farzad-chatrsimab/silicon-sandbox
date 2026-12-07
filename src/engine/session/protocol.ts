@@ -1,0 +1,81 @@
+/**
+ * The typed protocol between the UI and the simulation runner. The runner normally
+ * lives in a Web Worker (`worker.ts`), but the same messages drive it synchronously in
+ * tests and as a fallback when workers are unavailable (`host.ts`).
+ *
+ * Everything here is plain, structured-clone-friendly data.
+ */
+import type { BreakInfo, SoundEvent } from '../runtime/base';
+import type { Fault, MachineFrame, RuntimeDiagnostic, StopReason } from '../machine';
+import type { Board, Props } from '../types';
+
+/** How often hosts advance the simulation (real milliseconds). */
+export const TICK_MS = 16;
+
+/** Simulation speed: simulated seconds per real second. `0` means "as fast as possible". */
+export const SPEEDS = [0.01, 0.1, 0.25, 0.5, 1, 2, 4, 10, 0] as const;
+
+/** UI → runner. */
+export type RunnerCommand =
+  /** The board changed (or was opened). `version` is echoed in frames. */
+  | { type: 'board'; board: Board; version: number; fresh?: boolean }
+  | { type: 'run' }
+  | { type: 'pause' }
+  /** Advance one micro-step (one clock cycle of the CPU) or one whole instruction. */
+  | { type: 'step'; unit: 'micro' | 'instruction'; cpu?: string }
+  /** Go back to the previous snapshot on the timeline. */
+  | { type: 'stepBack' }
+  /** Jump to a snapshot on the timeline (rewind). */
+  | { type: 'seek'; index: number }
+  /** Pulse the RESET line: CPUs restart, memory keeps its contents. */
+  | { type: 'reset' }
+  /** Switch everything off and on again: a brand-new machine, RAM lost. */
+  | { type: 'powerCycle' }
+  | { type: 'speed'; speed: number }
+  /** A live change that needs no recompile (a switch flipped while running). */
+  | { type: 'setProps'; id: string; props: Props }
+  | { type: 'key'; code: number; part?: string }
+  | { type: 'button'; id: string; down: boolean }
+  | { type: 'pulse'; id: string }
+  | { type: 'breakpoints'; cpu: string; addrs: number[] }
+  | { type: 'watches'; cpu: string; addrs: number[] }
+  | { type: 'poke'; id: string; offset: number; value: number }
+  | { type: 'fault'; fault: Fault }
+  | { type: 'clearFaults' }
+  | { type: 'cosmicRay' }
+  /** Ask for a complete frame (after the UI reconnects or re-renders everything). */
+  | { type: 'refresh' };
+
+export interface TimelineInfo {
+  /** Number of snapshots kept. */
+  count: number;
+  /** Snapshot we are sitting on after a rewind (-1 = live, at the newest state). */
+  index: number;
+  /** Simulated time of the oldest and newest snapshot (ticks). */
+  start: number;
+  end: number;
+}
+
+export interface RunnerStatus {
+  running: boolean;
+  /** Requested speed (see {@link SPEEDS}). */
+  speed: number;
+  /** Measured: simulated seconds per real second over the last moment. */
+  actualSpeed: number;
+  /** Board version the machine was built from. */
+  version: number;
+  timeline: TimelineInfo;
+}
+
+/** Runner → UI. */
+export type RunnerEvent =
+  | { type: 'frame'; frame: MachineFrame; status: RunnerStatus; full: boolean }
+  /** Running stopped by itself: breakpoint, watchpoint, or the event budget. */
+  | { type: 'stopped'; reason: StopReason; hit?: BreakInfo }
+  /** A CPU executed HLT. */
+  | { type: 'halted'; hit: BreakInfo }
+  /** Disk contents changed: save them into the board (hex per storage part id). */
+  | { type: 'storage'; images: Record<string, string> }
+  | { type: 'error'; message: string };
+
+export type { BreakInfo, Fault, MachineFrame, RuntimeDiagnostic, SoundEvent };

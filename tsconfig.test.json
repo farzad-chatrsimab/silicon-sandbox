@@ -5,7 +5,7 @@
     "target": "es2023",
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "module": "esnext",
-    "types": ["node", "vite/client"],
+    "types": ["node", "svelte", "vite/client"],
     "noEmit": true,
     "strict": true,
     "noImplicitOverride": true,

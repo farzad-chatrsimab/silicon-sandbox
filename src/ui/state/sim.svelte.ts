@@ -1,0 +1,295 @@
+/**
+ * The live simulation, as reactive state: it keeps the worker's machine in step with the
+ * board being edited, and turns the frames it sends back into what the UI shows (part
+ * views, wire levels, packets, runtime problems, the rewind timeline).
+ */
+import { sfx } from '../../audio/sfx';
+import {
+  DEFAULT_MICROCODE,
+  PART_DEFS,
+  type BusEvent,
+  type Diagnostic,
+  type MachineFrame,
+  type NetState,
+  type PartView,
+  type Props,
+  type RunnerCommand,
+  type RunnerEvent,
+  type RuntimeDiagnostic,
+  type TimelineInfo,
+} from '../../engine';
+import { SyncHost, WorkerHost, type SimHost } from '../../engine/session/host';
+import type { NetLevel } from '../board/render';
+import { doc } from './doc.svelte';
+import { toast } from './toast.svelte';
+
+const NO_TIMELINE: TimelineInfo = { count: 0, index: -1, start: 0, end: 0 };
+
+class SimSession {
+  running = $state(false);
+  /** Requested speed (simulated seconds per real second; 0 = as fast as possible). */
+  speed = $state(1);
+  actualSpeed = $state(0);
+  /** Simulated time in ticks (ns). */
+  time = $state(0);
+  timeline = $state.raw<TimelineInfo>(NO_TIMELINE);
+  /** Live view of every part (merged from the frames). */
+  views = $state.raw<Record<string, PartView>>({});
+  runtime = $state.raw<RuntimeDiagnostic[]>([]);
+  /** A short note about the last thing that happened ("CPU halted at 0x1A"). */
+  notice = $state<string | null>(null);
+  /** A keyboard part that is capturing key presses. */
+  typingInto = $state<string | null>(null);
+  /** Bumped on every frame (the canvas redraws). */
+  frames = $state(0);
+  /** True once the last step was a single step (captions show). */
+  stepped = $state(false);
+  /** Board version the running machine was built from. */
+  machineVersion = $state(-1);
+  /** Every problem: those found by checking the board, then those seen while running. */
+  problems = $derived<Diagnostic[]>(
+    this.runtime.length ? [...doc.diagnostics, ...this.runtime] : doc.diagnostics,
+  );
+
+  /** Raw net values from the last frame (read by the renderer, not reactive). */
+  nets: NetState | null = null;
+  /** Bus events from the last frames, for packets (drained by the canvas). */
+  events: BusEvent[] = [];
+  host: SimHost | null = null;
+
+  private stopEffects: (() => void) | null = null;
+  private sentVersion = -1;
+  private sentLoads = -1;
+
+  /** Connect to a simulation worker and follow the board. Safe to call twice. */
+  start(): void {
+    if (this.host) return;
+    const onEvent = (e: RunnerEvent) => this.receive(e);
+    try {
+      this.host =
+        typeof Worker !== 'undefined'
+          ? new WorkerHost(onEvent, (msg) => this.crashed(msg))
+          : new SyncHost(onEvent);
+    } catch {
+      this.host = new SyncHost(onEvent);
+    }
+    this.stopEffects = $effect.root(() => {
+      $effect(() => {
+        // A new compile of the board means a new version for the machine.
+        const compiled = doc.compiled;
+        const version = doc.compiledVersion;
+        const loads = doc.loads;
+        if (!compiled || version === this.sentVersion) return;
+        this.sentVersion = version;
+        const fresh = loads !== this.sentLoads;
+        this.sentLoads = loads;
+        if (fresh) this.clearLive();
+        this.send({ type: 'board', board: doc.board, version, fresh });
+      });
+    });
+  }
+
+  stop(): void {
+    this.stopEffects?.();
+    this.stopEffects = null;
+    this.host?.close();
+    this.host = null;
+    this.sentVersion = -1;
+    this.sentLoads = -1;
+    this.running = false;
+  }
+
+  send(cmd: RunnerCommand): void {
+    this.host?.send(cmd);
+  }
+
+  // ------------------------------------------------------------ controls
+
+  run(): void {
+    this.stepped = false;
+    this.send({ type: 'run' });
+    sfx.play('powerOn');
+  }
+
+  pause(): void {
+    this.send({ type: 'pause' });
+    sfx.play('click');
+  }
+
+  toggle(): void {
+    if (this.running) this.pause();
+    else this.run();
+  }
+
+  step(unit: 'micro' | 'instruction'): void {
+    this.stepped = true;
+    this.send({ type: 'step', unit });
+    sfx.play('step');
+  }
+
+  stepBack(): void {
+    this.stepped = true;
+    this.send({ type: 'stepBack' });
+    sfx.play('undo');
+  }
+
+  seek(index: number): void {
+    this.send({ type: 'seek', index });
+  }
+
+  reset(): void {
+    this.notice = null;
+    this.send({ type: 'reset' });
+    sfx.play('click');
+  }
+
+  powerCycle(): void {
+    this.notice = null;
+    this.clearLive();
+    this.send({ type: 'powerCycle' });
+    sfx.play('powerOff');
+  }
+
+  setSpeed(speed: number): void {
+    this.speed = speed;
+    this.send({ type: 'speed', speed });
+  }
+
+  /** Flip a switch while running: applied at once, saved with the board, not an undo step. */
+  live(partId: string, props: Props): void {
+    const part = doc.board.parts.find((p) => p.id === partId);
+    if (!part) return;
+    part.props = { ...props };
+    doc.touchLive();
+    this.send({ type: 'setProps', id: partId, props });
+  }
+
+  key(code: number, part?: string): void {
+    this.send({ type: 'key', code, part });
+  }
+
+  button(id: string, down: boolean): void {
+    this.send({ type: 'button', id, down });
+  }
+
+  pulse(id: string): void {
+    this.stepped = true;
+    this.send({ type: 'pulse', id });
+    sfx.play('tick');
+  }
+
+  /** Start sending real key presses to a keyboard part (until {@link stopTyping}). */
+  startTyping(partId: string): void {
+    this.typingInto = partId;
+  }
+
+  stopTyping(): void {
+    this.typingInto = null;
+  }
+
+  /** The bus events that arrived since the last call (the canvas turns them into packets). */
+  takeEvents(): BusEvent[] {
+    const e = this.events;
+    this.events = [];
+    return e;
+  }
+
+  /** A logic net's level in the last frame (only while it matches the board on screen). */
+  level = (net: number): NetLevel | undefined => {
+    const n = this.nets;
+    if (!n || this.machineVersion !== doc.compiledVersion || net >= n.val.length) return undefined;
+    const x = n.x[net]!;
+    const z = n.z[net]!;
+    return { value: n.val[net]!, known: !x && !z, floating: z !== 0 && x === 0 && (n.val[net]! & z) === 0 };
+  };
+
+  /** A byte of memory as the CPU sees it in the last frame (ROM or RAM), if any holds it. */
+  peek(addr: number): number | undefined {
+    for (const p of doc.board.parts) {
+      if (p.type !== 'rom' && p.type !== 'ram') continue;
+      const v = this.views[p.id];
+      if (v?.kind !== 'memory') continue;
+      const b = p.props.base ?? PART_DEFS[p.type]?.defaults.base;
+      const base = typeof b === 'number' ? b : 0;
+      if (addr >= base && addr < base + v.bytes.length) return v.bytes[addr - base];
+    }
+    return undefined;
+  }
+
+  /** The microcode a CPU runs (for disassembly and captions). */
+  microcode(_cpuId: string) {
+    return DEFAULT_MICROCODE;
+  }
+
+  // ------------------------------------------------------------ incoming
+
+  private receive(e: RunnerEvent): void {
+    switch (e.type) {
+      case 'frame':
+        this.applyFrame(e.frame, e.full);
+        this.running = e.status.running;
+        this.speed = e.status.speed;
+        this.actualSpeed = e.status.actualSpeed;
+        this.timeline = e.status.timeline;
+        this.machineVersion = e.status.version;
+        this.frames++;
+        return;
+      case 'stopped':
+        if (e.hit)
+          this.notice =
+            e.hit.kind === 'watch'
+              ? `Stopped: something wrote to address 0x${hex(e.hit.addr)}`
+              : `Stopped at breakpoint 0x${hex(e.hit.addr)}`;
+        else if (e.reason === 'budget') this.notice = 'Paused: the machine was too busy to keep up.';
+        sfx.play('discovery');
+        return;
+      case 'halted':
+        this.notice = `The CPU ran HLT and halted at 0x${hex(e.hit.addr)}. Reset to start it again.`;
+        return;
+      case 'storage': {
+        for (const [id, data] of Object.entries(e.images)) {
+          const part = doc.board.parts.find((p) => p.id === id);
+          if (part) part.props = { ...part.props, data };
+        }
+        doc.touchLive();
+        return;
+      }
+      case 'error':
+        toast(`The simulation hit a snag: ${e.message}`, 'error', 6000);
+        this.running = false;
+        return;
+    }
+  }
+
+  private applyFrame(f: MachineFrame, full: boolean): void {
+    this.views = full ? f.parts : { ...this.views, ...f.parts };
+    this.nets = f.nets;
+    this.time = f.time;
+    if (f.diagnostics) this.runtime = f.diagnostics;
+    // A full frame (after loading or rewinding) repeats old events: don't animate those.
+    if (full) this.events = [];
+    else if (f.events.length) {
+      this.events.push(...f.events);
+      if (this.events.length > 64) this.events.splice(0, this.events.length - 64);
+    }
+  }
+
+  private clearLive(): void {
+    this.views = {};
+    this.nets = null;
+    this.events = [];
+    this.runtime = [];
+    this.notice = null;
+    this.stepped = false;
+    this.typingInto = null;
+  }
+
+  private crashed(message: string): void {
+    toast(`The simulation stopped working (${message}). Reload the page to restart it.`, 'error', 8000);
+    this.running = false;
+  }
+}
+
+const hex = (v: number) => (v & 0xff).toString(16).toUpperCase().padStart(2, '0');
+
+export const sim = new SimSession();

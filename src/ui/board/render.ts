@@ -7,6 +7,7 @@
  * a frame is needed.
  */
 import type { CompiledBoard, PartView } from '../../engine';
+import { drawText } from '../../assets/font3x5';
 import { SLOT } from '../../styles/palette';
 import { color } from '../../styles/tokens';
 import type { Selection } from '../state/doc.svelte';
@@ -133,8 +134,8 @@ export interface Overlay {
   hoverNote?: string | null;
   /** Parts to flash (after clicking a problem), until this time (ms). */
   flash?: { ids: ReadonlySet<string>; until: number } | null;
-  /** Bus packets travelling along wires: wire id → progress 0–1 and colour. */
-  packets?: { wire: string; t: number; color: number; reverse: boolean }[];
+  /** Bus packets travelling along wires: their path, progress 0–1, colour and value. */
+  packets?: { points: Pt[]; t: number; color: number; label?: string }[];
 }
 
 export interface RenderInput {
@@ -330,18 +331,28 @@ export function render(ctx: CanvasRenderingContext2D, st: RenderInput): void {
 
   // ---- packets (data moving along bus wires)
   if (overlay.packets) {
+    const labels = cam.zoom >= LOD_DETAIL;
     for (const pk of overlay.packets) {
-      const w = layout.board.wires.find((x) => x.id === pk.wire);
-      const pts = w && layout.route(w);
-      if (!pts) continue;
-      const at = pointAlong(pts, pk.reverse ? 1 - pk.t : pk.t);
-      const s = Math.max(4, Math.round(z * 0.5));
+      if (pk.points.length < 2) continue;
+      const at = pointAlong(pk.points, pk.t);
+      const s = Math.max(4, Math.round(z * 0.55));
+      const px = Math.round(sx(at.x) - s / 2);
+      const py = Math.round(sy(at.y) - s / 2);
       ctx.fillStyle = color(VOID);
-      ctx.fillRect(sx(at.x) - s / 2 - dpr, sy(at.y) - s / 2 - dpr, s + 2 * dpr, s + 2 * dpr);
+      ctx.fillRect(px - dpr, py - dpr, s + 2 * dpr, s + 2 * dpr);
       ctx.fillStyle = color(pk.color);
-      ctx.fillRect(sx(at.x) - s / 2, sy(at.y) - s / 2, s, s);
+      ctx.fillRect(px, py, s, s);
       ctx.fillStyle = color(BONE);
-      ctx.fillRect(sx(at.x) - s / 2, sy(at.y) - s / 2, Math.max(1, s / 3), Math.max(1, s / 3));
+      ctx.fillRect(px, py, Math.max(1, Math.round(s / 3)), Math.max(1, Math.round(s / 3)));
+      if (labels && pk.label) {
+        const scale = Math.max(1, Math.round(dpr * (z >= 32 * dpr ? 3 : 2)));
+        const tw = (pk.label.length * 4 - 1) * scale;
+        const lx = px + s + 2 * dpr;
+        const ly = py - Math.round(scale * 2);
+        ctx.fillStyle = color(VOID);
+        ctx.fillRect(lx - scale, ly - scale, tw + scale * 2, 5 * scale + scale * 2);
+        drawText(ctx, pk.label, lx, ly, color(pk.color), scale);
+      }
     }
   }
 

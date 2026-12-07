@@ -32,6 +32,7 @@ The engine never touches the DOM, so the same code runs in the worker, in unit t
 | `src/engine/logic/components.ts`           | Gates, flip-flops and building blocks                                                                        |
 | `src/engine/runtime/`                      | The part runtime base class, clocks and power supplies                                                       |
 | `src/engine/machine.ts`                    | `Machine`: builds the runtimes and runs, steps, rewinds and reports                                          |
+| `src/engine/session/`                      | The runner that drives a machine in real time, its Web Worker and the typed protocol between them            |
 | `src/engine/views.ts`                      | Plain-data views of each part, sent to the UI every frame                                                    |
 | `src/ui/board/`                            | The board canvas: geometry, routing, camera, pixel-art sprites, renderer and the pointer/keyboard controller |
 | `src/ui/state/`                            | The edited board (`doc`), undoable commands, edits, saving, share links                                      |
@@ -130,6 +131,41 @@ generator stored in the machine. The same board, seed and inputs always give the
   and wire, the board is recompiled, and a new machine picks up where the old one was.
   RAM keeps its bytes, the CPU its registers, and time keeps going.
 
+## Running in real time
+
+The UI never calls the machine directly. `src/engine/session/runner.ts` owns it and takes
+**commands** (run, pause, step, step back, seek, reset, power cycle, speed, a switch
+flipped, a key typed…) defined in `protocol.ts`; it answers with **events**: frames,
+stops at breakpoints, halts, disk writes and errors. Everything that crosses is plain data.
+
+- **Hosts.** `worker.ts` runs the runner in a module Web Worker, so a busy machine never
+  makes the page stutter; its timer only ticks while the machine runs. `SyncHost` runs the
+  same runner on the calling thread, for tests and for browsers without module workers.
+- **Real time.** Every 16 ms the host says how much real time passed; the runner advances
+  simulated time by that much times the speed (0.01× to 10×, or as fast as possible),
+  checking the clock every 20,000 events so no tick takes longer than about 12 ms. It
+  measures how fast it really went, so the run bar can say when a machine can't keep up.
+- **Frames** go out at most every 33 ms while running, and after every command. They hold
+  only the parts whose state changed, so a quiet board costs almost nothing.
+- **Rewind.** The runner snapshots the machine every 250 ms of real time while running and
+  after every step (up to 240 snapshots, about a minute). The timeline slider and Step
+  back restore them; carrying on from the past forgets the old future.
+- **Following the editor.** `src/ui/state/sim.svelte.ts` sends the board to the runner
+  each time it is recompiled. If only positions or properties changed, the runner applies
+  the properties to the live machine; if the wiring changed, it hot-swaps (see below).
+  Opening another board starts a fresh, paused machine.
+- **Bus packets.** The bus fabric records each address, control strobe and data byte with
+  the part that sent it and the part that received it. The canvas finds the path between
+  them along the bus wires (`src/ui/board/packets.ts`) and animates a few of the newest
+  ones as small squares carrying their value.
+- **Captions.** After a single step, `src/engine/cpu/caption.ts` turns the CPU's last
+  micro-step (its control signals and the values that moved) into a sentence such as
+  "Memory at 0x02 sends the instruction byte 0x12 over the data bus into IR."
+
+Using the machine is not editing it: flipping a switch or toggle while it runs is saved
+with the board but is not an undo step, and push buttons, manual clocks and the keyboard
+only reach the running machine.
+
 ## The board editor
 
 The board being edited is a plain object (`doc.board` in `src/ui/state/doc.svelte.ts`).
@@ -170,7 +206,9 @@ a fault that fires a million times a second costs almost nothing.
   instruction through real programs, logic parts, the compiler and the machine
   (determinism, rewind, hot swap, power failures, bus faults, storage, caches). The editor's
   pure parts are tested too: commands and undo, geometry and routing, wire branching, copy
-  and paste, share links and the prebuilt computer.
+  and paste, share links and the prebuilt computer. The runner is tested through
+  `SyncHost` with a fake clock: real-time pacing, speeds, stepping, rewind, live property
+  changes and hot swap. Bus packets are tested from real traffic to the paths they take.
 - **End-to-end tests** (Playwright) click through the app in a real browser.
 - `npm run lint`, `npm run check` (svelte-check and `tsc`) and `npm run build` run in CI on
   every push.

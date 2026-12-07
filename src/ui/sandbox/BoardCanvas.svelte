@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
-  import type { PartView } from '../../engine';
+  import { onMount, untrack } from 'svelte';
+  import type { BusEvent, Diagnostic, PartView } from '../../engine';
   import { onPaletteChange } from '../../styles/tokens';
   import type { BoardController } from '../board/controller.svelte';
+  import { PacketAnimator } from '../board/packets';
   import { netLooks, render, type NetLevel, type NetLooks } from '../board/render';
   import { doc } from '../state/doc.svelte';
   import { settings } from '../state/settings.svelte';
@@ -13,10 +14,29 @@
     views?: Readonly<Record<string, PartView>>;
     /** Live logic levels by net index. */
     levels?: (net: number) => NetLevel | undefined;
-    /** Extra reason to keep animating (a running machine). */
-    animate?: boolean;
+    /** Bumped whenever a new frame of the running machine arrives. */
+    frame?: number;
+    /** Hands over the bus events that arrived since it was last called (they become packets). */
+    takeEvents?: () => BusEvent[];
+    /** Show bus packets travelling along the wires. */
+    packets?: boolean;
+    /** The machine is running (packets hurry). */
+    running?: boolean;
+    /** Problems to mark on parts (default: those found by checking the board). */
+    problems?: readonly Diagnostic[];
   }
-  let { controller: ctl, views = {}, levels, animate = false }: Props = $props();
+  let {
+    controller: ctl,
+    views = {},
+    levels,
+    frame: frameNo = 0,
+    takeEvents,
+    packets = false,
+    running = false,
+    problems,
+  }: Props = $props();
+
+  const animator = new PacketAnimator();
 
   let wrap: HTMLDivElement;
   let canvas: HTMLCanvasElement;
@@ -37,7 +57,7 @@
 
   const badges = $derived.by(() => {
     const map = new Map<string, 'error' | 'warning'>();
-    for (const d of doc.diagnostics) {
+    for (const d of problems ?? doc.diagnostics) {
       if (d.severity === 'info') continue;
       for (const id of d.parts ?? []) {
         if (d.severity === 'error') map.set(id, 'error');
@@ -57,6 +77,7 @@
     raf = 0;
     if (!ctx || ctl.width <= 0 || ctl.height <= 0) return;
     const now = performance.now();
+    const moving = animator.active ? animator.frame(now) : null;
     render(ctx, {
       layout: doc.layout,
       camera: ctl.camera,
@@ -68,13 +89,13 @@
       badges,
       views,
       levels,
-      overlay: ctl.overlay,
+      overlay: moving?.length ? { ...ctl.overlay, packets: moving } : ctl.overlay,
       time: now,
       minimap: settings.data.minimap && doc.board.parts.length > 0,
       chipColors,
     });
     const flash = ctl.overlay.flash;
-    if ((flash && flash.until > now) || animate) invalidate();
+    if ((flash && flash.until > now) || animator.active) invalidate();
   }
 
   function resize(): void {
@@ -105,9 +126,26 @@
     invalidate();
   });
 
+  // A new frame from the machine: start packets for its bus traffic, then redraw.
+  $effect(() => {
+    void frameNo;
+    const events = takeEvents?.() ?? [];
+    untrack(() => {
+      if (events.length && packets && doc.compiled)
+        // Packets hurry when lots of traffic arrives at once.
+        animator.push(events, doc.layout, doc.compiled, performance.now(), running && events.length > 3);
+    });
+    invalidate();
+  });
+
+  $effect(() => {
+    if (!packets) animator.clear();
+  });
+
   // A board was loaded while the canvas is already visible: fit it.
   $effect(() => {
     void doc.loads;
+    animator.clear();
     if (ctl.pendingFit && ctl.width > 0) {
       ctl.pendingFit = false;
       ctl.fit();

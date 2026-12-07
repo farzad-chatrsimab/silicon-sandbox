@@ -29,6 +29,9 @@ export {
 export * from './isa/microcode';
 export * from './asm/assembler';
 export * from './asm/disasm';
+export * from './cpu/caption';
+export * from './session/protocol';
+export { Runner, sameWiring, changedProps, type RunnerOptions } from './session/runner';
 export * from './parts/defs';
 export { TICKS_PER_SECOND, GATE_DELAY, LogicSim } from './sim/logic';
 export {

@@ -38,6 +38,8 @@ class BoardDoc {
   /** Problems found by compiling the board (updated shortly after each change). */
   diagnostics = $state.raw<Diagnostic[]>([]);
   compiled = $state.raw<CompiledBoard | null>(null);
+  /** The board version `compiled` was made from. */
+  compiledVersion = $state(-1);
   /** True when the board has edits that are not autosaved yet. */
   dirty = $state(false);
   /** Bumped every time a whole board is loaded (the canvas re-fits the view). */
@@ -122,7 +124,18 @@ class BoardDoc {
     return s.parts.size === 1 && !s.wires.size && !s.notes.size ? [...s.parts][0]! : null;
   }
 
-  /** Call after mutating the board outside of a command (rare: live toggles). */
+  /**
+   * The running machine changed the board (a switch flipped while running, a disk
+   * written): save it, but don't make it an undo step.
+   */
+  touchLive(): void {
+    this.version++;
+    this.dirty = true;
+    this.dirtySinceSave = true;
+    this.scheduleValidate();
+  }
+
+  /** Call after a command changed the board. */
   changed(): void {
     this.version++;
     this.undoLabel = this.history.undoLabel;
@@ -156,6 +169,7 @@ class BoardDoc {
     this.compileTimer = null;
     const compiled = compileBoard(this.board);
     this.compiled = compiled;
+    this.compiledVersion = this.version;
     this.diagnostics = compiled.diagnostics;
   }
 }

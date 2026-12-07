@@ -31,7 +31,7 @@ import { minimapFrame, minimapRect, type Overlay, type WireLook } from './render
 /** Parts you can operate with a click (instead of only selecting them). */
 export const INTERACTIVE = new Set(['toggle', 'button', 'switches', 'keyboard', 'clock']);
 /** Interactive parts that act while the pointer is held down (push buttons). */
-const MOMENTARY = new Set(['button', 'keyboard', 'clock']);
+const MOMENTARY = new Set(['button', 'clock']);
 
 const DRAG_THRESHOLD = 4;
 
@@ -351,6 +351,9 @@ export class BoardController {
 
   pointerCancel(e: PointerEvent): void {
     this.pointers.delete(e.pointerId);
+    // Let go of a push button that was being held.
+    if (this.mode.kind === 'press' && this.mode.interacted && this.mode.hit.kind === 'part')
+      this.interact(this.mode.hit.part, this.mode.world, false);
     if (this.mode.kind === 'drag' && this.mode.preview) {
       this.mode.preview.revert(doc.board);
       doc.changed();
