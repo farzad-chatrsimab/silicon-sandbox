@@ -1,0 +1,908 @@
+<script lang="ts">
+  import { tick } from 'svelte';
+  import {
+    busSize,
+    decodeHex,
+    defOf,
+    type PropField,
+    type PropValue,
+    type Props as PartProps,
+  } from '../../engine';
+  import { SLOT } from '../../styles/palette';
+  import type { BoardController } from '../board/controller.svelte';
+  import { lookColor, netLooks, type WireLook } from '../board/render';
+  import Icon from '../components/Icon.svelte';
+  import { fmtHz, hex2 } from '../format';
+  import {
+    Batch,
+    RemoveItems,
+    RenameBoard,
+    SetLabel,
+    SetProps,
+    SetWire,
+    UpdateNote,
+  } from '../state/commands';
+  import { doc, selectionSize } from '../state/doc.svelte';
+  import { toast } from '../state/toast.svelte';
+  import { explain } from './explain';
+  import { partPreview } from './preview';
+
+  interface Props {
+    controller: BoardController;
+    /** Bumped to move keyboard focus into the inspector (double-click on a part or note). */
+    focusToken?: number;
+  }
+  let { controller: ctl, focusToken = 0 }: Props = $props();
+
+  let root: HTMLElement;
+  let showExplain = $state(false);
+  let showAdvanced = $state(false);
+
+  // The board is mutated in place, so take fresh copies whenever its version changes.
+  const part = $derived.by(() => {
+    void doc.version;
+    const id = doc.selectedPart;
+    const p = id ? doc.board.parts.find((q) => q.id === id) : undefined;
+    if (!p) return null;
+    const def = defOf(p, doc.board.chips);
+    const props: PartProps = { ...(def?.defaults ?? {}), ...p.props };
+    return { id: p.id, type: p.type, label: p.label ?? '', raw: { ...p.props }, props, def };
+  });
+
+  const selWire = $derived.by(() => {
+    void doc.version;
+    const s = doc.selection;
+    if (s.wires.size !== 1 || s.parts.size || s.notes.size) return null;
+    const id = [...s.wires][0]!;
+    const w = doc.board.wires.find((q) => q.id === id);
+    return w ? { ...w, path: w.path?.map(([x, y]) => [x, y] as [number, number]) } : null;
+  });
+
+  const selNote = $derived.by(() => {
+    void doc.version;
+    const s = doc.selection;
+    if (s.notes.size !== 1 || s.parts.size || s.wires.size) return null;
+    const id = [...s.notes][0]!;
+    const n = doc.board.notes.find((q) => q.id === id);
+    return n ? { ...n } : null;
+  });
+
+  const many = $derived(selectionSize(doc.selection) > 1 ? doc.selection : null);
+
+  const partProblems = $derived(part ? doc.diagnostics.filter((d) => d.parts?.includes(part.id)) : []);
+
+  const ports = $derived.by(() => {
+    void doc.version;
+    if (!part) return [];
+    const layout = doc.layout;
+    const pl = layout.parts.get(part.id);
+    return (pl?.ports ?? []).map((p) => ({ ...p.def, wires: layout.portWires.get(p.key)?.length ?? 0 }));
+  });
+
+  // Reset the explanation when another part is selected.
+  let lastPart = '';
+  $effect(() => {
+    const id = part?.id ?? '';
+    if (id !== lastPart) {
+      lastPart = id;
+      showExplain = false;
+    }
+  });
+
+  $effect(() => {
+    if (!focusToken) return;
+    void tick().then(() => root?.querySelector<HTMLElement>('[data-autofocus]')?.focus());
+  });
+
+  // ------------------------------------------------------------ part edits
+
+  function setProp(field: PropField, value: PropValue): void {
+    const p = doc.board.parts.find((q) => q.id === part?.id);
+    if (!p) return;
+    const before = p.props;
+    const current = before[field.key] ?? part?.def?.defaults[field.key];
+    if (current === value) return;
+    const after = { ...before, [field.key]: value };
+    const cmd = new SetProps(p.id, before, after, `Change ${field.label.toLowerCase()}`);
+    if (field.structural) {
+      const def = defOf({ type: p.type, props: after }, doc.board.chips);
+      const keep = new Set((def?.ports({ ...def.defaults, ...after }) ?? []).map((q) => q.id));
+      const orphans = doc.board.wires
+        .filter(
+          (w) => (w.a.part === p.id && !keep.has(w.a.port)) || (w.b.part === p.id && !keep.has(w.b.port)),
+        )
+        .map((w) => w.id);
+      if (orphans.length) {
+        doc.run(new Batch(cmd.label, [cmd, new RemoveItems('Remove wires', doc.board, { wires: orphans })]));
+        doc.seal();
+        toast(
+          `Removed ${orphans.length} wire${orphans.length > 1 ? 's' : ''} from pins that no longer exist.`,
+          'info',
+        );
+        return;
+      }
+    }
+    doc.run(cmd);
+  }
+
+  function setNumber(field: PropField, text: string): void {
+    const v = Number(text);
+    if (text.trim() === '' || !Number.isFinite(v)) return;
+    const min = field.min ?? -Infinity;
+    const max = field.max ?? Infinity;
+    if (v < min || v > max) return;
+    setProp(field, v);
+  }
+
+  function setHex(field: PropField, input: HTMLInputElement): void {
+    const m = /^\s*(?:0x|\$|#)?([0-9a-f]{1,2})\s*$/i.exec(input.value);
+    const v = m ? parseInt(m[1]!, 16) : NaN;
+    if (Number.isNaN(v) || v < (field.min ?? 0) || v > (field.max ?? 255)) {
+      toast(`“${input.value}” isn’t a hex byte like 0x80.`, 'warn');
+      input.value = hexText(part?.props[field.key]);
+      return;
+    }
+    setProp(field, v);
+    input.value = hexText(v);
+  }
+
+  function setSelect(field: PropField, value: string): void {
+    const opt = field.options?.find((o) => String(o.value) === value);
+    if (opt) setProp(field, opt.value);
+  }
+
+  const hexText = (v: unknown) => `0x${hex2(typeof v === 'number' ? v : 0)}`;
+
+  function setLabel(text: string): void {
+    if (!part) return;
+    const before = doc.board.parts.find((q) => q.id === part.id)?.label;
+    const after = text.trim() ? text : undefined;
+    if (before === after) return;
+    doc.run(new SetLabel(part.id, before, after));
+  }
+
+  const fields = $derived(part?.def?.fields ?? []);
+  const basicFields = $derived(fields.filter((f) => !f.advanced));
+  const advancedFields = $derived(fields.filter((f) => f.advanced));
+
+  /** Which addresses a bus device answers. */
+  const answers = $derived.by(() => {
+    if (!part) return null;
+    const n = busSize(part.type, part.props);
+    if (!n || typeof part.props.base !== 'number') return null;
+    const base = part.props.base;
+    const last = Math.min(255, base + n - 1);
+    const space = part.props.space === 'io' ? 'I/O port' : 'memory';
+    return n === 1 ? `${space} 0x${hex2(base)}` : `${space} 0x${hex2(base)}–0x${hex2(last)}`;
+  });
+
+  const program = $derived.by(() => {
+    if (!part || part.type !== 'rom') return null;
+    const bytes = decodeHex(String(part.props.data ?? ''));
+    let used = bytes.length;
+    while (used > 0 && bytes[used - 1] === 0) used--;
+    return { used, preview: [...bytes.slice(0, 24)].map((b) => hex2(b)).join(' ') };
+  });
+
+  const explanation = $derived(part ? explain(part.type, part.def, part.props) : null);
+
+  // ------------------------------------------------------------ wires
+
+  const wireLook = $derived.by((): WireLook => {
+    if (!selWire) return 'unknown';
+    return netLooks(doc.compiled, doc.layout).byWire.get(selWire.id) ?? 'unknown';
+  });
+
+  const LOOK_NAMES: Record<WireLook, string> = {
+    addr: 'Address bus (8 bits)',
+    data: 'Data bus (8 bits)',
+    ctrl: 'Control bus (RD, WR, IO, IRQ…)',
+    pwr: 'Power',
+    clk: 'Clock signal',
+    bit: 'Logic signal (1 bit)',
+    bus: 'Logic bus (several bits)',
+    invalid: 'Mismatched: these pins can’t be joined',
+    unknown: 'Not checked yet',
+  };
+
+  function endName(end: { part: string; port: string }): string {
+    const p = doc.board.parts.find((q) => q.id === end.part);
+    if (!p) return '?';
+    if (p.type === 'junction') return 'a junction';
+    const def = defOf(p, doc.board.chips);
+    const port = def?.ports({ ...def.defaults, ...p.props }).find((q) => q.id === end.port);
+    return `${p.label || def?.name || p.type} · ${port?.label ?? end.port}`;
+  }
+
+  function setWireColor(c: number | undefined): void {
+    if (!selWire) return;
+    doc.run(
+      new SetWire(
+        selWire.id,
+        { path: selWire.path, color: selWire.color },
+        { path: selWire.path, color: c },
+        'Wire colour',
+      ),
+    );
+    doc.seal();
+  }
+
+  function straighten(): void {
+    if (!selWire?.path) return;
+    doc.run(
+      new SetWire(
+        selWire.id,
+        { path: selWire.path, color: selWire.color },
+        { path: undefined, color: selWire.color },
+        'Straighten wire',
+      ),
+    );
+    doc.seal();
+  }
+
+  // ------------------------------------------------------------ notes
+
+  function setNoteText(text: string): void {
+    if (!selNote) return;
+    const n = doc.board.notes.find((q) => q.id === selNote.id);
+    if (!n || n.text === text) return;
+    doc.run(new UpdateNote(n.id, { text: n.text }, { text }, 'Edit note'));
+  }
+
+  function setNoteColor(c: number): void {
+    if (!selNote) return;
+    doc.run(new UpdateNote(selNote.id, { color: selNote.color }, { color: c }, 'Note colour'));
+    doc.seal();
+  }
+
+  // ------------------------------------------------------------ board
+
+  function rename(text: string): void {
+    const name = text.trim() || 'Untitled board';
+    if (name === doc.board.name) return;
+    doc.run(new RenameBoard(doc.board.name, name));
+  }
+
+  const stats = $derived.by(() => {
+    void doc.version;
+    const b = doc.board;
+    return {
+      parts: b.parts.filter((p) => p.type !== 'junction').length,
+      junctions: b.parts.filter((p) => p.type === 'junction').length,
+      wires: b.wires.length,
+      notes: b.notes.length,
+      chips: b.chips.length,
+      power: b.parts.reduce((sum, p) => sum + (defOf(p, b.chips)?.power ?? 0), 0),
+      capacity: b.parts
+        .filter((p) => p.type === 'psu')
+        .reduce((sum, p) => sum + Number(p.props.capacity ?? defOf(p)?.defaults.capacity ?? 0), 0),
+    };
+  });
+
+  const LEGEND: {
+    look: WireLook;
+    label: string;
+    level?: { value: number; known: boolean; floating: boolean };
+  }[] = [
+    { look: 'addr', label: 'Address bus' },
+    { look: 'data', label: 'Data bus' },
+    { look: 'ctrl', label: 'Control bus' },
+    { look: 'pwr', label: 'Power' },
+    { look: 'clk', label: 'Clock' },
+    { look: 'bit', label: 'Logic 1', level: { value: 1, known: true, floating: false } },
+    { look: 'bit', label: 'Logic 0', level: { value: 0, known: true, floating: false } },
+    { look: 'bit', label: 'Unknown (X)', level: { value: 0, known: false, floating: false } },
+    { look: 'bit', label: 'Floating', level: { value: 0, known: false, floating: true } },
+  ];
+
+  const SWATCHES = [
+    SLOT.LIME,
+    SLOT.AMBER,
+    SLOT.COPPER,
+    SLOT.BRICK,
+    SLOT.SKY,
+    SLOT.INDIGO,
+    SLOT.MAGENTA,
+    SLOT.TEAL,
+    SLOT.BONE,
+    SLOT.FOG,
+  ];
+</script>
+
+<aside class="inspector scroll" aria-label="Inspector" bind:this={root}>
+  {#if part}
+    <header class="head">
+      <span class="pic">
+        <canvas use:partPreview={{ type: part.type, props: part.raw, chips: doc.board.chips, box: 56 }}
+        ></canvas>
+      </span>
+      <div class="title">
+        <h2>{part.label || part.def?.name || part.type}</h2>
+        <p class="muted">{part.def?.name ?? part.type}{answers ? ` · ${answers}` : ''}</p>
+      </div>
+    </header>
+    <p class="blurb">{part.def?.blurb ?? ''}</p>
+
+    <div class="actions">
+      <button class="btn btn-sm" aria-expanded={showExplain} onclick={() => (showExplain = !showExplain)}>
+        <Icon name="bulb" size={16} /> Explain this
+      </button>
+      <button class="btn btn-sm" onclick={() => ctl.duplicate()} title="Duplicate (Ctrl+D)">
+        <Icon name="copy" size={16} /> Duplicate
+      </button>
+      <button class="btn btn-sm btn-danger" onclick={() => ctl.deleteSelection()} title="Delete (Del)">
+        <Icon name="trash" size={16} /> Delete
+      </button>
+    </div>
+
+    {#if showExplain && explanation}
+      <section class="explain" aria-label="Explanation">
+        <p><b>What it does.</b> {explanation.what}</p>
+        {#if explanation.how}<p><b>How it works.</b> {explanation.how}</p>{/if}
+        {#if explanation.table}
+          <table class="truth">
+            <thead>
+              <tr>
+                {#each explanation.table.head as h (h)}<th>{h}</th>{/each}
+              </tr>
+            </thead>
+            <tbody>
+              {#each explanation.table.rows as row, i (i)}
+                <tr>
+                  {#each row as v, j (j)}<td class:hi={v === 1}>{v}</td>{/each}
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        {/if}
+        {#if explanation.tryIt}<p class="try"><Icon name="star" size={16} /> {explanation.tryIt}</p>{/if}
+        <p class="muted small">
+          {#if part.def?.power}Draws {part.def.power} power unit{part.def.power > 1 ? 's' : ''}.{:else}Needs
+            no power pin.{/if}
+          {#if part.def?.maxHz}
+            Rated up to {fmtHz(part.def.maxHz)}.{/if}
+        </p>
+      </section>
+    {/if}
+
+    {#if partProblems.length}
+      <section class="problems">
+        {#each partProblems as d, i (i)}
+          <div class="problem {d.severity}">
+            <Icon name={d.severity === 'info' ? 'info' : 'warning'} size={16} />
+            <div>
+              <b>{d.title}</b>
+              <p>{d.detail}</p>
+              {#if d.fix}<p class="fix">Fix: {d.fix}</p>{/if}
+            </div>
+          </div>
+        {/each}
+      </section>
+    {/if}
+
+    <section class="fields">
+      <label class="field">
+        <span>Label</span>
+        <input
+          type="text"
+          value={part.label}
+          placeholder={part.def?.name ?? ''}
+          maxlength="24"
+          data-autofocus
+          oninput={(e) => setLabel(e.currentTarget.value)}
+          onchange={() => doc.seal()}
+        />
+      </label>
+      {#snippet fieldInput(f: PropField)}
+        {@const v = part?.props[f.key]}
+        {#if f.type === 'bool'}
+          <label class="check">
+            <input
+              type="checkbox"
+              checked={!!v}
+              onchange={(e) => {
+                setProp(f, e.currentTarget.checked);
+                doc.seal();
+              }}
+            />
+            <span>{f.label}</span>
+          </label>
+        {:else}
+          <label class="field">
+            <span>{f.label}</span>
+            {#if f.type === 'select'}
+              <select
+                value={String(v)}
+                onchange={(e) => {
+                  setSelect(f, e.currentTarget.value);
+                  doc.seal();
+                }}
+              >
+                {#each f.options ?? [] as o (o.value)}<option value={String(o.value)}>
+                    {o.label}
+                  </option>{/each}
+              </select>
+            {:else if f.type === 'number'}
+              <input
+                type="number"
+                value={v}
+                min={f.min}
+                max={f.max}
+                step={f.step ?? 1}
+                oninput={(e) => setNumber(f, e.currentTarget.value)}
+                onchange={() => doc.seal()}
+              />
+            {:else if f.type === 'hex'}
+              <input
+                type="text"
+                class="hex"
+                value={hexText(v)}
+                spellcheck="false"
+                onchange={(e) => {
+                  setHex(f, e.currentTarget);
+                  doc.seal();
+                }}
+              />
+            {:else if f.type === 'textarea'}
+              <textarea
+                rows="4"
+                value={String(v ?? '')}
+                oninput={(e) => setProp(f, e.currentTarget.value)}
+                onchange={() => doc.seal()}></textarea>
+            {:else}
+              <input
+                type="text"
+                value={String(v ?? '')}
+                oninput={(e) => setProp(f, e.currentTarget.value)}
+                onchange={() => doc.seal()}
+              />
+            {/if}
+          </label>
+        {/if}
+        {#if f.help}<p class="help muted">{f.help}</p>{/if}
+      {/snippet}
+      {#each basicFields as f (f.key)}{@render fieldInput(f)}{/each}
+      {#if advancedFields.length}
+        <button
+          class="more btn-ghost btn btn-sm"
+          aria-expanded={showAdvanced}
+          onclick={() => (showAdvanced = !showAdvanced)}
+        >
+          <Icon name={showAdvanced ? 'chevronDown' : 'chevronRight'} size={16} /> More settings
+        </button>
+        {#if showAdvanced}
+          {#each advancedFields as f (f.key)}{@render fieldInput(f)}{/each}
+        {/if}
+      {/if}
+    </section>
+
+    {#if program}
+      <section>
+        <h3>Program</h3>
+        {#if program.used}
+          <p class="small">{program.used} byte{program.used > 1 ? 's' : ''} of code and data.</p>
+          <p class="dump mono">{program.preview}{program.used > 24 ? ' …' : ''}</p>
+        {:else}
+          <p class="small muted">Empty. The CPU will read zeros (the NOP instruction) forever.</p>
+        {/if}
+      </section>
+    {/if}
+
+    {#if ports.length}
+      <section>
+        <h3>Pins</h3>
+        <ul class="pins">
+          {#each ports as p (p.id)}
+            <li class:open={!p.wires}>
+              <span class="kind k-{p.kind}">{p.kind}</span>
+              <span class="pid mono">{p.label ?? p.id}</span>
+              <span class="pdoc">{p.doc ?? ''}</span>
+              <span class="pw muted">{p.wires ? `${p.wires}×` : '—'}</span>
+            </li>
+          {/each}
+        </ul>
+      </section>
+    {/if}
+  {:else if selWire}
+    <header class="head plain">
+      <span class="swatch big" style:background="var(--c{selWire.color ?? lookColor(wireLook)})"></span>
+      <div class="title">
+        <h2>Wire</h2>
+        <p class="muted">{LOOK_NAMES[wireLook]}</p>
+      </div>
+    </header>
+    <section>
+      <p class="small">From <b>{endName(selWire.a)}</b><br />to <b>{endName(selWire.b)}</b></p>
+    </section>
+    <section>
+      <h3>Colour</h3>
+      <div class="swatches">
+        <button
+          class="sw auto"
+          aria-pressed={selWire.color === undefined}
+          onclick={() => setWireColor(undefined)}
+          title="Automatic (by signal)"
+        >
+          A
+        </button>
+        {#each SWATCHES as c (c)}
+          <button
+            class="sw"
+            aria-label="Colour {c}"
+            aria-pressed={selWire.color === c}
+            style:background="var(--c{c})"
+            onclick={() => setWireColor(c)}
+          ></button>
+        {/each}
+      </div>
+    </section>
+    <div class="actions">
+      <button class="btn btn-sm" disabled={!selWire.path} onclick={straighten}>
+        <Icon name="wire" size={16} /> Straighten
+      </button>
+      <button class="btn btn-sm btn-danger" onclick={() => ctl.deleteSelection()}>
+        <Icon name="trash" size={16} /> Delete
+      </button>
+    </div>
+    <p class="muted small">
+      Double-click a wire to add a junction, then drag from the junction to branch it.
+    </p>
+  {:else if selNote}
+    <header class="head plain">
+      <Icon name="note" size={24} />
+      <div class="title"><h2>Note</h2></div>
+    </header>
+    <section class="fields">
+      <label class="field">
+        <span>Text</span>
+        <textarea
+          rows="6"
+          value={selNote.text}
+          data-autofocus
+          oninput={(e) => setNoteText(e.currentTarget.value)}
+          onchange={() => doc.seal()}></textarea>
+      </label>
+      <div class="swatches">
+        {#each SWATCHES as c (c)}
+          <button
+            class="sw"
+            aria-label="Colour {c}"
+            aria-pressed={selNote.color === c}
+            style:background="var(--c{c})"
+            onclick={() => setNoteColor(c)}
+          ></button>
+        {/each}
+      </div>
+    </section>
+    <div class="actions">
+      <button class="btn btn-sm btn-danger" onclick={() => ctl.deleteSelection()}>
+        <Icon name="trash" size={16} /> Delete
+      </button>
+    </div>
+  {:else if many}
+    <header class="head plain">
+      <Icon name="select" size={24} />
+      <div class="title">
+        <h2>{selectionSize(many)} selected</h2>
+        <p class="muted">{many.parts.size} parts · {many.wires.size} wires · {many.notes.size} notes</p>
+      </div>
+    </header>
+    <div class="actions">
+      <button class="btn btn-sm" onclick={() => ctl.copy()}><Icon name="copy" size={16} /> Copy</button>
+      <button class="btn btn-sm" onclick={() => ctl.duplicate()}>
+        <Icon name="layers" size={16} /> Duplicate
+      </button>
+      <button class="btn btn-sm btn-danger" onclick={() => ctl.deleteSelection()}>
+        <Icon name="trash" size={16} /> Delete
+      </button>
+    </div>
+    <p class="muted small">Drag any selected part to move them all. Arrow keys nudge (Shift: 4 cells).</p>
+  {:else}
+    <header class="head plain">
+      <Icon name="chip" size={24} />
+      <div class="title"><h2>Board</h2></div>
+    </header>
+    <section class="fields">
+      <label class="field">
+        <span>Name</span>
+        <input
+          type="text"
+          value={doc.board.name}
+          maxlength="60"
+          oninput={(e) => rename(e.currentTarget.value)}
+          onchange={() => doc.seal()}
+        />
+      </label>
+      <p class="small">
+        {stats.parts} part{stats.parts === 1 ? '' : 's'} · {stats.wires} wire{stats.wires === 1
+          ? ''
+          : 's'}{stats.junctions ? ` · ${stats.junctions} junctions` : ''}{stats.notes
+          ? ` · ${stats.notes} notes`
+          : ''}
+      </p>
+      {#if stats.capacity}
+        <p class="small">
+          Power: {stats.power} of {stats.capacity} units{stats.power > stats.capacity ? ' (overloaded!)' : ''}
+        </p>
+      {/if}
+    </section>
+    <section>
+      <h3>Wire colours</h3>
+      <ul class="legend">
+        {#each LEGEND as l (l.label)}
+          <li>
+            <span class="swatch" style:background="var(--c{lookColor(l.look, l.level)})"></span>{l.label}
+          </li>
+        {/each}
+        <li><span class="swatch dashed"></span>Mismatched pins</li>
+      </ul>
+    </section>
+    <section>
+      <h3>Handy keys</h3>
+      <ul class="keys">
+        <li><kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Y</kbd> undo / redo</li>
+        <li>
+          <kbd>Ctrl</kbd>+<kbd>C</kbd> <kbd>X</kbd> <kbd>V</kbd> <kbd>D</kbd> copy, cut, paste, duplicate
+        </li>
+        <li><kbd>Del</kbd> delete · <kbd>Esc</kbd> cancel</li>
+        <li><kbd>Space</kbd>+drag or middle-drag: pan</li>
+        <li><kbd>+</kbd> <kbd>−</kbd> zoom · <kbd>F</kbd> fit · <kbd>N</kbd> note</li>
+        <li><kbd>[</kbd> <kbd>]</kbd> visit parts one by one</li>
+      </ul>
+    </section>
+  {/if}
+</aside>
+
+<style>
+  .inspector {
+    height: 100%;
+    min-height: 0;
+    padding: 12px;
+    background: var(--ui-panel);
+    border-left: 2px solid var(--c0);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .pic {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 60px;
+    height: 60px;
+    background: var(--ui-board);
+    border: 2px solid var(--c0);
+  }
+  .title {
+    min-width: 0;
+  }
+  .title h2 {
+    font-size: 12px;
+    margin: 0 0 4px;
+    color: var(--ui-accent);
+    overflow-wrap: anywhere;
+  }
+  .title p {
+    margin: 0;
+    font-size: 15px;
+  }
+  .blurb {
+    margin: 0;
+    font-size: 16px;
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  section {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-top: 10px;
+    border-top: 2px solid var(--c0);
+  }
+  h3 {
+    font-size: 10px;
+    margin: 0;
+    color: var(--ui-text-dim);
+    text-transform: uppercase;
+  }
+  .small {
+    font-size: 15px;
+    margin: 0;
+  }
+  .help {
+    margin: -4px 0 2px;
+    font-size: 14px;
+  }
+  .check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 16px;
+  }
+  .field input,
+  .field select,
+  .field textarea {
+    width: 100%;
+  }
+  .hex {
+    text-transform: uppercase;
+  }
+  .more {
+    align-self: flex-start;
+  }
+  .explain {
+    background: var(--c0);
+    border: 2px solid var(--ui-panel-hi);
+    padding: 10px;
+    font-size: 16px;
+  }
+  .explain p {
+    margin: 0;
+  }
+  .try {
+    color: var(--ui-accent);
+    display: flex;
+    gap: 6px;
+    align-items: flex-start;
+  }
+  .truth {
+    border-collapse: collapse;
+    font-family: var(--font-mono);
+    font-size: 20px;
+    align-self: flex-start;
+  }
+  .truth th,
+  .truth td {
+    border: 2px solid var(--ui-panel-hi);
+    padding: 0 10px;
+    text-align: center;
+  }
+  .truth th {
+    color: var(--ui-text-dim);
+  }
+  .truth td.hi {
+    color: var(--sig-bit-high);
+  }
+  .problems {
+    gap: 6px;
+  }
+  .problem {
+    display: flex;
+    gap: 8px;
+    padding: 8px;
+    background: var(--c0);
+    border-left: 4px solid var(--ui-warn);
+    font-size: 15px;
+  }
+  .problem.error {
+    border-color: var(--ui-danger);
+  }
+  .problem.info {
+    border-color: var(--ui-info);
+  }
+  .problem p {
+    margin: 2px 0 0;
+  }
+  .problem .fix {
+    color: var(--ui-ok);
+  }
+  .dump {
+    margin: 0;
+    font-size: 18px;
+    color: var(--ui-text-dim);
+    overflow-wrap: anywhere;
+  }
+  .pins {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    font-size: 15px;
+  }
+  .pins li {
+    display: grid;
+    grid-template-columns: 44px 34px 1fr auto;
+    gap: 6px;
+    align-items: baseline;
+  }
+  .pins li.open .pid {
+    color: var(--ui-text-dim);
+  }
+  .kind {
+    font-family: var(--font-mono);
+    font-size: 15px;
+    text-align: center;
+    color: var(--c0);
+    background: var(--ui-text-dim);
+  }
+  .k-addr {
+    background: var(--sig-addr);
+  }
+  .k-data {
+    background: var(--sig-data);
+  }
+  .k-ctrl {
+    background: var(--sig-ctrl);
+  }
+  .k-pwr {
+    background: var(--sig-pwr);
+  }
+  .k-clk {
+    background: var(--sig-clk);
+  }
+  .k-bit,
+  .k-bus {
+    background: var(--sig-bit-high);
+  }
+  .pid {
+    font-size: 18px;
+  }
+  .pdoc {
+    color: var(--ui-text-dim);
+    font-size: 14px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .swatches {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .sw {
+    width: 26px;
+    height: 26px;
+    border: 2px solid var(--c0);
+    cursor: pointer;
+    padding: 0;
+    font-family: var(--font-mono);
+    font-size: 18px;
+  }
+  .sw.auto {
+    background: var(--ui-panel-hi);
+    color: var(--ui-text);
+  }
+  .sw[aria-pressed='true'] {
+    outline: 2px solid var(--ui-text);
+    outline-offset: 1px;
+  }
+  .swatch {
+    display: inline-block;
+    width: 22px;
+    height: 6px;
+    margin-right: 8px;
+    vertical-align: middle;
+  }
+  .swatch.big {
+    width: 24px;
+    height: 24px;
+    border: 2px solid var(--c0);
+  }
+  .swatch.dashed {
+    background: repeating-linear-gradient(90deg, var(--sig-conflict) 0 6px, transparent 6px 10px);
+  }
+  .legend,
+  .keys {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 15px;
+  }
+  .keys kbd {
+    font-size: 15px;
+    padding: 0 3px;
+  }
+</style>

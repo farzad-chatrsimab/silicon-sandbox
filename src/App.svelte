@@ -6,6 +6,8 @@
   import Sandbox from './ui/sandbox/Sandbox.svelte';
   import SettingsPanel from './ui/SettingsPanel.svelte';
   import StartMenu from './ui/StartMenu.svelte';
+  import { doc } from './ui/state/doc.svelte';
+  import { hasAutosave } from './ui/state/persist';
   import { settings } from './ui/state/settings.svelte';
 
   // Show the BIOS only on a cold start of the menu (shared links jump straight in).
@@ -14,6 +16,14 @@
   $effect(() => {
     sfx.setEnabled(settings.data.sound);
     sfx.setVolume(settings.data.volume);
+  });
+
+  // The start menu offers "Continue" when there is a board to go back to.
+  let canContinue = $state(false);
+  $effect(() => {
+    if (router.route.name !== 'menu') return;
+    if (doc.loads > 0) canContinue = true;
+    else void hasAutosave().then((yes) => (canContinue = yes));
   });
 
   function unlockAudio(): void {
@@ -26,7 +36,7 @@
 {#if !booted}
   <BootScreen onDone={() => (booted = true)} />
 {:else if router.route.name === 'menu'}
-  <StartMenu />
+  <StartMenu {canContinue} />
 {:else if router.route.name === 'sandbox'}
   <Sandbox />
 {:else if router.route.name === 'settings'}

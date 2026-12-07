@@ -40,6 +40,9 @@ export default defineConfig(
     rules: {
       // Our content is authored by us (field guide markdown), rendered through a tiny escaping renderer.
       'svelte/no-at-html-tags': 'off',
+      // Selections, look-ups and caches are immutable snapshots: we build a new Set/Map and
+      // assign it (often to $state.raw) instead of mutating one, so plain Set/Map are right.
+      'svelte/prefer-svelte-reactivity': 'off',
     },
   },
 );

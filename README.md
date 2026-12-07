@@ -111,7 +111,7 @@ Default memory map: ROM `00–7F`, RAM `80–EF`, memory-mapped devices `F0–FF
 
 - [x] Phase 1: scaffold, palette, boot screen, start menu, deployment
 - [x] Phase 2: engine core (compiler, CPU, microcode, buses, assembler)
-- [ ] Phase 3: canvas sandbox (drawer, wiring, inspector, undo/redo, save/share)
+- [x] Phase 3: canvas sandbox (drawer, wiring, inspector, undo/redo, save/share)
 - [ ] Phase 4: running and visualising (worker, stepping, packets, rewind)
 - [ ] Phase 5: zoom levels, logic gates, custom chips
 - [ ] Phase 6: tinkering tools, Microcode Lab, code editor, example programs

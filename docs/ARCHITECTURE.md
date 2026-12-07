@@ -16,25 +16,29 @@ The engine never touches the DOM, so the same code runs in the worker, in unit t
 
 ## Source layout
 
-| Path                                       | What lives there                                                             |
-| ------------------------------------------ | ---------------------------------------------------------------------------- |
-| `src/engine/types.ts`                      | The board format: parts, wires, notes, custom chips, ports, diagnostics      |
-| `src/engine/parts/defs.ts`                 | Every part's definition: size, ports, properties, power draw, docs           |
-| `src/engine/board.ts`                      | Empty boards, ids, and `normalizeBoard` (untrusted JSON → valid board)       |
-| `src/engine/builder.ts`                    | `BoardBuilder`: build boards in code (prebuilt computers, scenarios, tests)  |
-| `src/engine/compiler.ts`                   | Board → `CompiledBoard`: nets, bus decode tables, power groups, diagnostics  |
-| `src/engine/sim/`                          | The event queue and the 4-state logic simulator                              |
-| `src/engine/bus.ts`                        | The transaction-level bus fabric (addresses, data, control, faults, packets) |
-| `src/engine/isa/microcode.ts`              | Control signals, the default SS-8 microcode, parsing and validation          |
-| `src/engine/cpu/`                          | The ALU and the micro-stepped CPU                                            |
-| `src/engine/asm/`                          | The assembler and disassembler                                               |
-| `src/engine/devices/`                      | Memory, display, I/O devices, storage, timer, interrupts, cache              |
-| `src/engine/logic/components.ts`           | Gates, flip-flops and building blocks                                        |
-| `src/engine/runtime/`                      | The part runtime base class, clocks and power supplies                       |
-| `src/engine/machine.ts`                    | `Machine`: builds the runtimes and runs, steps, rewinds and reports          |
-| `src/engine/views.ts`                      | Plain-data views of each part, sent to the UI every frame                    |
-| `src/ui/`                                  | Svelte components: boot screen, start menu, settings, the sandbox            |
-| `src/styles/`, `src/assets/`, `src/audio/` | Palette, pixel font and icons, chiptune sound effects                        |
+| Path                                       | What lives there                                                                                             |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| `src/engine/types.ts`                      | The board format: parts, wires, notes, custom chips, ports, diagnostics                                      |
+| `src/engine/parts/defs.ts`                 | Every part's definition: size, ports, properties, power draw, docs                                           |
+| `src/engine/board.ts`                      | Empty boards, ids, and `normalizeBoard` (untrusted JSON → valid board)                                       |
+| `src/engine/builder.ts`                    | `BoardBuilder`: build boards in code (prebuilt computers, scenarios, tests)                                  |
+| `src/engine/compiler.ts`                   | Board → `CompiledBoard`: nets, bus decode tables, power groups, diagnostics                                  |
+| `src/engine/sim/`                          | The event queue and the 4-state logic simulator                                                              |
+| `src/engine/bus.ts`                        | The transaction-level bus fabric (addresses, data, control, faults, packets)                                 |
+| `src/engine/isa/microcode.ts`              | Control signals, the default SS-8 microcode, parsing and validation                                          |
+| `src/engine/cpu/`                          | The ALU and the micro-stepped CPU                                                                            |
+| `src/engine/asm/`                          | The assembler and disassembler                                                                               |
+| `src/engine/devices/`                      | Memory, display, I/O devices, storage, timer, interrupts, cache                                              |
+| `src/engine/logic/components.ts`           | Gates, flip-flops and building blocks                                                                        |
+| `src/engine/runtime/`                      | The part runtime base class, clocks and power supplies                                                       |
+| `src/engine/machine.ts`                    | `Machine`: builds the runtimes and runs, steps, rewinds and reports                                          |
+| `src/engine/views.ts`                      | Plain-data views of each part, sent to the UI every frame                                                    |
+| `src/ui/board/`                            | The board canvas: geometry, routing, camera, pixel-art sprites, renderer and the pointer/keyboard controller |
+| `src/ui/state/`                            | The edited board (`doc`), undoable commands, edits, saving, share links                                      |
+| `src/ui/sandbox/`                          | The sandbox screen: canvas, parts drawer, inspector, top bar, dialogs                                        |
+| `src/ui/`                                  | Other screens: boot screen, start menu, settings                                                             |
+| `src/boards/`, `src/programs/`             | Prebuilt boards and the example assembly programs they run                                                   |
+| `src/styles/`, `src/assets/`, `src/audio/` | Palette, pixel font and icons, chiptune sound effects                                                        |
 
 ## From board to running machine
 
@@ -126,6 +130,33 @@ generator stored in the machine. The same board, seed and inputs always give the
   and wire, the board is recompiled, and a new machine picks up where the old one was.
   RAM keeps its bytes, the CPU its registers, and time keeps going.
 
+## The board editor
+
+The board being edited is a plain object (`doc.board` in `src/ui/state/doc.svelte.ts`).
+Every change is a **command** (`src/ui/state/commands.ts`) that can apply and revert
+itself, touching only what it changes; `History` keeps the undo and redo stacks and merges
+bursts (typing in a field, nudging with the arrow keys) into one step. After each command
+`doc.version` goes up: that one number is what Svelte components and the canvas watch, so
+big boards stay fast without deep reactive proxies. A short while after each change the
+board is compiled again in the background of the main thread and its diagnostics appear.
+
+Drawing is plain Canvas 2D (`src/ui/board/render.ts`). `BoardLayout` turns the board into
+geometry (part rectangles, pin tips, wire routes) once per version. Parts are drawn from
+pixel-art sprites painted once into off-screen canvases and cached (cleared when the theme
+changes); live state such as LEDs and screens is drawn on top each frame. Below 7 px per
+cell parts become simple blocks, and pin names appear from 16 px per cell. The canvas only
+draws a frame when something asks for one.
+
+All pointer, touch and keyboard handling lives in one small state machine
+(`src/ui/board/controller.svelte.ts`): pressing, dragging, rubber-band selection, drawing
+wires, placing parts, panning and pinching. While a drag is in progress the move is applied
+to the board without going into the history, so wires follow; on release it is put back
+and done once more as a real command.
+
+Boards are autosaved to IndexedDB a second after each change. Share links pack the whole
+board into the URL hash with lz-string; anything coming from a link, a file or storage goes
+through `normalizeBoard` before it is used.
+
 ## Diagnostics
 
 Every problem the compiler or the running machine finds is a `Diagnostic`: a code, a
@@ -137,7 +168,9 @@ a fault that fires a million times a second costs almost nothing.
 
 - **Unit tests** (Vitest) drive the engine directly: the assembler, microcode, every CPU
   instruction through real programs, logic parts, the compiler and the machine
-  (determinism, rewind, hot swap, power failures, bus faults, storage, caches).
+  (determinism, rewind, hot swap, power failures, bus faults, storage, caches). The editor's
+  pure parts are tested too: commands and undo, geometry and routing, wire branching, copy
+  and paste, share links and the prebuilt computer.
 - **End-to-end tests** (Playwright) click through the app in a real browser.
 - `npm run lint`, `npm run check` (svelte-check and `tsc`) and `npm run build` run in CI on
   every push.
