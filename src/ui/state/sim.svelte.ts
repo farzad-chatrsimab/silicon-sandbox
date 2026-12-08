@@ -7,10 +7,13 @@ import { sfx } from '../../audio/sfx';
 import {
   DEFAULT_MICROCODE,
   PART_DEFS,
+  parseMicrocode,
   type BusEvent,
   type CpuRegister,
   type Diagnostic,
+  type Fault,
   type MachineFrame,
+  type Microcode,
   type NetState,
   type PartView,
   type Props,
@@ -47,6 +50,12 @@ class SimSession {
   stepped = $state(false);
   /** Board version the running machine was built from. */
   machineVersion = $state(-1);
+  /** Wires broken on purpose (stuck bits), as the machine reports them. */
+  faults = $state.raw<Fault[]>([]);
+  /** Problems with the debugger's conditions. */
+  debugErrors = $state.raw<string[]>([]);
+  /** Called with every frame (the logic analyzer collects its samples here). */
+  readonly frameHooks = new Set<(frame: MachineFrame, full: boolean) => void>();
   /** Every problem: those found by checking the board, then those seen while running. */
   problems = $derived<Diagnostic[]>(
     this.runtime.length ? [...doc.diagnostics, ...this.runtime] : doc.diagnostics,
@@ -108,6 +117,7 @@ class SimSession {
 
   run(): void {
     this.stepped = false;
+    this.notice = null;
     this.send({ type: 'run' });
     sfx.play('powerOn');
   }
@@ -124,6 +134,7 @@ class SimSession {
 
   step(unit: 'micro' | 'instruction' | 'change'): void {
     this.stepped = true;
+    this.notice = null;
     this.send({ type: 'step', unit });
     sfx.play('step');
   }
@@ -231,9 +242,38 @@ class SimSession {
     return undefined;
   }
 
-  /** The microcode a CPU runs (for disassembly and captions). */
-  microcode(_cpuId: string) {
-    return DEFAULT_MICROCODE;
+  /** The microcode a CPU runs (for disassembly, captions and the assembler). */
+  microcode(cpuId: string | null): Microcode {
+    const part = cpuId ? doc.compiled?.parts.find((p) => p.id === cpuId) : undefined;
+    const text = part && typeof part.props.microcode === 'string' ? part.props.microcode : '';
+    if (!text) return DEFAULT_MICROCODE;
+    const cached = microcodeCache.get(text);
+    if (cached) return cached;
+    const mc = parseMicrocode(text).mc;
+    if (microcodeCache.size > 8) microcodeCache.clear();
+    microcodeCache.set(text, mc);
+    return mc;
+  }
+
+  /** Break a wire on purpose, flip a bit, or repair. */
+  fault(fault: Fault): void {
+    this.send({ type: 'fault', fault });
+    sfx.play(fault.kind === 'stuck' ? 'error' : 'glitch');
+  }
+
+  repair(port: string, bit: number): void {
+    this.send({ type: 'repair', port, bit });
+    sfx.play('connect');
+  }
+
+  repairAll(): void {
+    this.send({ type: 'clearFaults' });
+    sfx.play('connect');
+  }
+
+  cosmicRay(): void {
+    this.send({ type: 'cosmicRay' });
+    sfx.play('glitch');
   }
 
   // ------------------------------------------------------------ incoming
@@ -254,12 +294,19 @@ class SimSession {
           this.notice =
             e.hit.kind === 'watch'
               ? `Stopped: something wrote to address 0x${hex(e.hit.addr)}`
-              : `Stopped at breakpoint 0x${hex(e.hit.addr)}`;
+              : e.hit.kind === 'opcode'
+                ? `Stopped before ${e.hit.text ?? 'the instruction'} at 0x${hex(e.hit.addr)}`
+                : e.hit.kind === 'condition'
+                  ? `Stopped: “${e.hit.text}” became true (next instruction at 0x${hex(e.hit.addr)})`
+                  : `Stopped at breakpoint 0x${hex(e.hit.addr)}`;
         else if (e.reason === 'budget') this.notice = 'Paused: the machine was too busy to keep up.';
         sfx.play('discovery');
         return;
       case 'halted':
         this.notice = `The CPU ran HLT and halted at 0x${hex(e.hit.addr)}. Reset to start it again.`;
+        return;
+      case 'debugErrors':
+        this.debugErrors = e.errors;
         return;
       case 'storage': {
         for (const [id, data] of Object.entries(e.images)) {
@@ -281,6 +328,8 @@ class SimSession {
     this.nets = f.nets;
     this.time = f.time;
     if (f.diagnostics) this.runtime = f.diagnostics;
+    if (f.faults.length || this.faults.length) this.faults = f.faults;
+    for (const hook of this.frameHooks) hook(f, full);
     // A full frame (after loading or rewinding) repeats old events: don't animate those.
     if (full) this.events = [];
     else if (f.events.length) {
@@ -306,5 +355,6 @@ class SimSession {
 }
 
 const hex = (v: number) => (v & 0xff).toString(16).toUpperCase().padStart(2, '0');
+const microcodeCache = new Map<string, Microcode>();
 
 export const sim = new SimSession();

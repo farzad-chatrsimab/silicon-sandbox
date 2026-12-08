@@ -124,7 +124,7 @@ describe('machine', () => {
 
   it('breaks in interesting ways with a stuck data line', () => {
     const { m, ids, cpu } = computer('LDI 1\nOUT 2\nHLT');
-    m.injectFault({ kind: 'stuck', net: m.net(ids.cpu, 'D'), bit: 7, level: 1 });
+    m.injectFault({ kind: 'stuck', port: `${ids.cpu}:D`, bit: 7, level: 1 });
     m.runFor(100_000);
     // LDI (0x10) arrives as 0x90, which isn't an instruction.
     expect(codes(m)).toContain('unknown-opcode');

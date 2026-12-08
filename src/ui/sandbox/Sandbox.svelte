@@ -5,9 +5,13 @@
   import { clockHz, emptyBoard, KEY_CODES } from '../../engine';
   import { BoardController } from '../board/controller.svelte';
   import type { PartLayout, Pt } from '../board/geometry';
+  import type { ProbeMark } from '../board/render';
   import Icon from '../components/Icon.svelte';
   import Toasts from '../components/Toasts.svelte';
   import { router } from '../router.svelte';
+  import { analyzer } from '../state/analyzer.svelte';
+  import { debug, scopeKey } from '../state/debug.svelte';
+  import { dock } from '../state/dock.svelte';
   import { doc } from '../state/doc.svelte';
   import { loadAutosave, saveAutosave, saveBoard } from '../state/persist';
   import { settings } from '../state/settings.svelte';
@@ -21,11 +25,14 @@
   import Caption from './Caption.svelte';
   import ChipDialog, { type ChipRequest } from './ChipDialog.svelte';
   import CpuInside from './CpuInside.svelte';
+  import Dock from './Dock.svelte';
   import Drawer from './Drawer.svelte';
   import Inspector from './Inspector.svelte';
   import MemoryInside from './MemoryInside.svelte';
+  import MicrocodeLab from './MicrocodeLab.svelte';
   import RunBar from './RunBar.svelte';
   import ScopeBar from './ScopeBar.svelte';
+  import { flatPort, netLabel } from './signals';
   import Topbar from './Topbar.svelte';
 
   const NARROW = 900;
@@ -51,7 +58,43 @@
     },
     interact: (pl, at, down) => operate(pl, at, down),
     back: () => goBack(),
+    probe: (partId, port, at) => pinProbe(partId, port, at),
   });
+
+  // ------------------------------------------------------------ probes
+
+  function pinProbe(partId: string, port: string, at: Pt): void {
+    const key = flatPort(partId, port);
+    if (!key) {
+      toast(
+        'This is the design of a chip, not a running copy: open a copy on the board to probe it.',
+        'info',
+      );
+      return;
+    }
+    if (doc.compiled?.portNet[key] === undefined) {
+      toast('Nothing is connected there yet, so there is nothing to measure.', 'info');
+      return;
+    }
+    debug.addProbe(key, at.x, at.y);
+    sfx.play('place');
+    ctl.status = `Probe pinned on ${netLabel(key)}. Click more wires, or press Esc to stop.`;
+  }
+
+  /** Probes on the level being shown, with what their wires carry right now. */
+  const probeMarks = $derived.by((): ProbeMark[] => {
+    void sim.frames;
+    const here = scopeKey();
+    const nets = doc.compiled?.portNet;
+    return debug.probes
+      .filter((p) => p.scope === here && nets?.[p.port] !== undefined)
+      .map((p) => ({ x: p.x, y: p.y, text: debug.read(p.port)?.text ?? '—', color: p.color }));
+  });
+
+  function focusOn(parts: string[], wires: string[]): void {
+    doc.selectIds({ parts, wires });
+    if (parts.length) ctl.focusParts(parts);
+  }
 
   // ------------------------------------------------------------ zoom levels
 
@@ -269,6 +312,8 @@
 
   onMount(() => {
     sim.start();
+    debug.start();
+    analyzer.start();
     const hide = () => {
       if (document.visibilityState === 'hidden') void flush();
     };
@@ -365,12 +410,26 @@
       e.preventDefault();
       return;
     }
-    const onBoard = target === document.body || target.tagName === 'CANVAS';
+    // E: the code editor · L: the logic analyzer.
+    if (!mod && !e.altKey && !e.repeat && target.tagName !== 'SELECT' && dockKey(e.key.toLowerCase())) {
+      e.preventDefault();
+      return;
+    }
+    // Board keys only for the board itself (the analyzer's canvas has keys of its own).
+    const onBoard = target === document.body || (target.tagName === 'CANVAS' && !!target.closest('.board'));
     if (!onBoard) {
       if (e.key === 'Escape' && (ctl.placing || ctl.wiring)) ctl.cancel();
       return;
     }
     if (ctl.keyDown(e)) e.preventDefault();
+  }
+
+  function dockKey(k: string): boolean {
+    if (k === 'e') dock.toggle('code');
+    else if (k === 'l') dock.toggle('analyzer');
+    else return false;
+    sfx.play('select');
+    return true;
   }
 
   /** R run/pause · S step · M micro-step · G gate step (next change) · B step back. */
@@ -460,6 +519,7 @@
           packets={settings.data.packets && !settings.reducedMotion}
           running={sim.running}
           problems={sim.problems}
+          probes={probeMarks}
         />
         {#if typingName}
           <div class="banner typing" role="status">
@@ -510,6 +570,7 @@
           }}
         />
       </div>
+      <Dock onfocus={focusOn} />
     </div>
     {#if inspectorOpen}
       <div class="side right">
@@ -530,7 +591,7 @@
           ? 'Running. Click switches and buttons to use them. Press R to pause.'
           : zoom.depth
             ? 'Esc goes back out. Double-click a chip, CPU or memory to go deeper.'
-            : 'Press R to run, S to step. Double-click a chip, CPU or memory to look inside.')}
+            : 'Press R to run, S to step, E to write code. Double-click a chip, CPU or memory to look inside.')}
     </span>
     <span class="muted">
       {selectionCount ? `${selectionCount} selected · ` : ''}{doc.board.parts.length} parts
@@ -546,6 +607,7 @@
     onclose={() => (dialog = null)}
     onload={() => (ctl.cancel(), (ctl.pendingFit = true), (remix = null))}
   />
+  <MicrocodeLab />
   <Toasts />
 </div>
 

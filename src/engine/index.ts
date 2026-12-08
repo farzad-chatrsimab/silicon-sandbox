@@ -30,6 +30,7 @@ export * from './isa/microcode';
 export * from './asm/assembler';
 export * from './asm/disasm';
 export * from './cpu/caption';
+export * from './debug/expr';
 export * from './session/protocol';
 export { Runner, sameWiring, changedProps, type RunnerOptions } from './session/runner';
 export * from './parts/defs';

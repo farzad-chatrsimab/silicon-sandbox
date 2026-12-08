@@ -214,9 +214,28 @@ msg:    .string "HI"    ; data: "HI" followed by a 0 byte
 
 ## Editing the microcode
 
-The Microcode Lab shows every instruction as editable steps. Step text is a list of
-signals separated by spaces, steps are separated by `|`, and `ALU=op SRC=B|OPR` picks the
-ALU operation and its second input. A validator explains steps where two values drive the
-bus at once, latches with nothing driving them, clashing opcodes, and operand bytes the PC
-never skips past (the CPU would run them as instructions).
-The microcode is saved inside the CPU part, so it travels with the board and share links.
+Select a CPU and press **Microcode Lab** in the Inspector. The Lab shows the fetch
+sequence, the interrupt sequence and every instruction as editable steps, with each
+instruction's cycle count.
+
+Step text is a list of signals separated by spaces, steps are separated by `|`,
+`ALU=op SRC=B|OPR` picks the ALU operation and its second input, and a leading `?Z`, `?NZ`,
+`?C`, `?NC`, `?N` or `?NN` runs a step only when that flag condition holds (a conditional
+step with `END` finishes the instruction early when taken, which is how the jumps work).
+
+An instruction's **syntax** tells the assembler how it's written: `INC` (no operand),
+`ADD3 n` or `ADD3 #n` (an immediate byte, with `#` optional or required), `JP a` (an
+address), `OUT p` (a port), or a register form like `LDA B` or `LDA [B]`. For example:
+
+```text
+opcode 70   INC     ALU=INC ALUO AI FU END            A = A + 1, 3 cycles
+opcode 71   SWAP    AO OPI | BO AI | OPO BI END       swap A and B through OPR
+opcode 72   DBL     AO BI | ALU=ADD ALUO AI FU END    A = A + A (B is overwritten)
+```
+
+A validator explains steps where two values drive the bus at once, latches with nothing
+driving them, clashing opcodes or syntax, and operand bytes the PC never skips past (the
+CPU would run them as instructions). **Apply** stores the microcode in the CPU part as one
+undoable edit, so it travels with the board and share links, and the code editor
+assembles with it at once. **Reset to default** brings back the standard instruction set.
+The [tools guide](TOOLS.md#microcode-lab) has more ideas.

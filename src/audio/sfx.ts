@@ -21,7 +21,9 @@ export type SfxName =
   | 'discovery'
   | 'powerOn'
   | 'powerOff'
-  | 'undo';
+  | 'undo'
+  | 'glitch'
+  | 'snip';
 
 type Wave = OscillatorType;
 
@@ -140,6 +142,18 @@ class Sfx {
         break;
       case 'undo':
         this.tone(t, 700, 0.04, 'triangle', 0.25, 500);
+        break;
+      case 'glitch':
+        // A bit flipping: a warbly zap.
+        this.tone(t, 1800, 0.05, 'square', 0.25, 300);
+        this.tone(t + 0.05, 2400, 0.04, 'square', 0.2, 900);
+        this.noise(t + 0.02, 0.06, 0.25, 6000);
+        break;
+      case 'snip':
+        // Scissors: two quick clicks.
+        this.noise(t, 0.02, 0.4, 7000);
+        this.noise(t + 0.06, 0.025, 0.45, 5000);
+        this.tone(t + 0.06, 1200, 0.03, 'square', 0.15, 600);
         break;
     }
   }

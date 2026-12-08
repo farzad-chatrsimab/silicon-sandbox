@@ -33,10 +33,12 @@ The engine never touches the DOM, so the same code runs in the worker, in unit t
 | `src/engine/runtime/`                      | The part runtime base class, clocks and power supplies                                                       |
 | `src/engine/machine.ts`                    | `Machine`: builds the runtimes and runs, steps, rewinds and reports                                          |
 | `src/engine/session/`                      | The runner that drives a machine in real time, its Web Worker and the typed protocol between them            |
+| `src/engine/debug/`                        | The debugger's expression language (watches and conditional breakpoints)                                     |
 | `src/engine/views.ts`                      | Plain-data views of each part, sent to the UI every frame                                                    |
 | `src/ui/board/`                            | The board canvas: geometry, routing, camera, pixel-art sprites, renderer and the pointer/keyboard controller |
 | `src/ui/state/`                            | The edited board (`doc`), undoable commands, edits, custom chips, My chips, zoom levels, saving, sharing     |
-| `src/ui/sandbox/`                          | The sandbox screen: canvas, parts drawer, inspector, top bar, dialogs, CPU / ALU / memory close-ups          |
+| `src/ui/sandbox/`                          | The sandbox screen: canvas, parts drawer, inspector, top bar, tool dock, Microcode Lab, close-ups            |
+| `src/ui/code/`                             | The CodeMirror assembly mode: highlighting, machine-code gutter, lint, breakpoints, current line             |
 | `src/ui/`                                  | Other screens: boot screen, start menu, settings                                                             |
 | `src/boards/`, `src/programs/`             | Prebuilt boards and the example assembly programs they run                                                   |
 | `src/styles/`, `src/assets/`, `src/audio/` | Palette, pixel font and icons, chiptune sound effects                                                        |
@@ -225,6 +227,37 @@ They read the same live views as everything else, so they work while running, st
 and rewinding. The slowest speed and the `change` step (go to the next event in the queue)
 make the event-driven logic simulator's gate delays visible.
 
+## Debugging, tracing and faults
+
+The tools in the dock ([user guide](TOOLS.md)) are built into the engine rather than
+bolted onto the UI, so they see exactly what the simulation does and cost nothing when
+they're off.
+
+- **Breakpoints.** Address breakpoints are a 256-byte table in the CPU, checked at every
+  instruction boundary. Write watchpoints are a second table, checked when the CPU writes
+  to memory. Instruction and condition breakpoints install an `onBoundary` hook on the CPU
+  only while there are some. Conditions are compiled once (`debug/expr.ts`) into closures
+  and fire when they _turn_ true. The machine carries every CPU's debug settings across a
+  hot swap.
+- **Watches and probes** read values without side effects: `Machine.peekAddr` asks the
+  memory chips directly instead of driving a bus cycle, and probes read a net's current
+  value (logic nets bit by bit, buses as their last value, with floating and unknown bits).
+- **Logic analyzer.** `Machine.setTrace` marks the chosen nets in the logic simulator and
+  the bus fabric. Every change of a marked net appends five numbers (channel, time, value,
+  unknown bits, floating bits) to a buffer that each frame takes as a `Float64Array`
+  transfer. The buffer is capped: when the UI can't keep up, the machine records a gap and
+  restarts every channel from its current value, so the display shows a hatched gap
+  instead of wrong waveforms.
+- **Faults.** A stuck bit is a pair of masks per net (`stuck0`, `stuck1`) applied wherever
+  the logic simulator or the bus resolves a value, so a stuck data bit corrupts every
+  transfer exactly as a short circuit would. Stuck faults persist across edits and hot
+  swaps until repaired. Bit flips change a register or a memory byte once and aren't
+  stored; a cosmic ray also leaves a diagnostic saying what it hit.
+- **Microcode.** A CPU's `microcode` property holds the serialised instruction set (empty
+  means the default). The CPU compiles it into per-opcode step tables when the machine is
+  built, and the code editor assembles with the same instruction set, so instructions
+  invented in the Lab work everywhere at once.
+
 ## Diagnostics
 
 Every problem the compiler or the running machine finds is a `Diagnostic`: a code, a
@@ -243,6 +276,12 @@ a fault that fires a million times a second costs almost nothing.
   restyling and editing inside a scope, and My chips round-trips through storage. The runner is tested through
   `SyncHost` with a fake clock: real-time pacing, speeds, stepping (down to single gate
   delays), rewind, live property changes, register edits and hot swap. Bus packets are tested from real traffic to the paths they take.
-- **End-to-end tests** (Playwright) click through the app in a real browser.
+  Phase 6 adds the debugger (breakpoints of every kind, watch expressions, the trace
+  buffer and its gaps, stuck and flipped bits) and every example program run on the
+  prebuilt computer, plus a Microcode Lab round trip: an invented instruction assembles
+  and runs, and a broken one fails the way it should.
+- **End-to-end tests** (Playwright) click through the app in a real browser: boot, settings,
+  and the tools (assemble and load an example, stop at a breakpoint, record the CPU buses,
+  stick and repair a wire, open the Microcode Lab).
 - `npm run lint`, `npm run check` (svelte-check and `tsc`) and `npm run build` run in CI on
   every push.

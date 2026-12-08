@@ -6,7 +6,7 @@
  * Everything here is plain, structured-clone-friendly data.
  */
 import type { BreakInfo, SoundEvent } from '../runtime/base';
-import type { Fault, MachineFrame, RuntimeDiagnostic, StopReason } from '../machine';
+import type { DebugSpec, Fault, MachineFrame, RuntimeDiagnostic, StopReason } from '../machine';
 import type { CpuRegister } from '../cpu/cpu';
 import type { Board, Props } from '../types';
 
@@ -47,10 +47,16 @@ export type RunnerCommand =
   | { type: 'pulse'; id: string }
   | { type: 'breakpoints'; cpu: string; addrs: number[] }
   | { type: 'watches'; cpu: string; addrs: number[] }
+  /** Every breakpoint of a CPU: addresses, writes, instructions and conditions. */
+  | { type: 'debug'; cpu: string; spec: DebugSpec }
+  /** Wires to record for the logic analyzer (`part:port` each; [] stops recording). */
+  | { type: 'trace'; ports: string[]; id?: number }
   | { type: 'poke'; id: string; offset: number; value: number }
   /** Change a CPU register by hand (from the CPU close-up). */
   | { type: 'setRegister'; cpu: string; reg: CpuRegister; value: number }
   | { type: 'fault'; fault: Fault }
+  /** Repair one stuck bit of a wire. */
+  | { type: 'repair'; port: string; bit: number }
   | { type: 'clearFaults' }
   | { type: 'cosmicRay' }
   /** Ask for a complete frame (after the UI reconnects or re-renders everything). */
@@ -84,8 +90,10 @@ export type RunnerEvent =
   | { type: 'stopped'; reason: StopReason; hit?: BreakInfo }
   /** A CPU executed HLT. */
   | { type: 'halted'; hit: BreakInfo }
+  /** Problems with the conditions of a `debug` command (empty = all fine). */
+  | { type: 'debugErrors'; cpu: string; errors: string[] }
   /** Disk contents changed: save them into the board (hex per storage part id). */
   | { type: 'storage'; images: Record<string, string> }
   | { type: 'error'; message: string };
 
-export type { BreakInfo, Fault, MachineFrame, RuntimeDiagnostic, SoundEvent };
+export type { BreakInfo, DebugSpec, Fault, MachineFrame, RuntimeDiagnostic, SoundEvent };

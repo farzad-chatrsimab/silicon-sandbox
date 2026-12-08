@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
+  import { sfx } from '../../audio/sfx';
   import {
     busSize,
     decodeHex,
@@ -22,8 +23,12 @@
     SetWire,
     UpdateNote,
   } from '../state/commands';
+  import { analyzer } from '../state/analyzer.svelte';
   import { countInstances, unpackChip } from '../state/chips';
+  import { code } from '../state/code.svelte';
+  import { debug } from '../state/debug.svelte';
   import { doc, selectionSize } from '../state/doc.svelte';
+  import { lab } from '../state/lab.svelte';
   import { library } from '../state/library.svelte';
   import { sim } from '../state/sim.svelte';
   import { toast } from '../state/toast.svelte';
@@ -32,6 +37,7 @@
   import { explain } from './explain';
   import LivePanel from './LivePanel.svelte';
   import { partPreview } from './preview';
+  import { bitName, CTRL_BITS, flatPort, netLabel } from './signals';
 
   interface Props {
     controller: BoardController;
@@ -250,6 +256,70 @@
     doc.seal();
   }
 
+  // ------------------------------------------------------------ tinkering with a wire
+
+  /** The selected wire's key and net on the running machine. */
+  const wireRun = $derived.by(() => {
+    if (!selWire) return null;
+    const key = flatPort(selWire.a.part, selWire.a.port);
+    const c = doc.compiled;
+    const n = key ? c?.portNet[key] : undefined;
+    if (!key || n === undefined || !c) return null;
+    const net = c.nets[n]!;
+    if (net.kind === 'pwr' || net.kind === 'none' || net.kind === 'invalid') return null;
+    const bits = net.kind === 'ctrl' ? CTRL_BITS.length : Math.max(1, net.width);
+    return { key, net: n, kind: net.kind, width: net.width, bits, name: netLabel(key) };
+  });
+
+  const wireNow = $derived.by(() => {
+    void sim.frames;
+    return wireRun ? debug.read(wireRun.key) : null;
+  });
+
+  const wireFaults = $derived.by(() => {
+    const w = wireRun;
+    const c = doc.compiled;
+    if (!w || !c) return [];
+    return sim.faults.filter((f) => f.kind === 'stuck' && c.portNet[f.port] === w.net);
+  });
+
+  let stickBit = $state(0);
+
+  function probeWire(): void {
+    const w = wireRun;
+    const inst = selWire ? doc.target.wires.find((q) => q.id === selWire.id) : undefined;
+    const route = inst ? doc.layout.route(inst) : null;
+    if (!w || !route || route.length < 2) return;
+    const i = Math.floor((route.length - 1) / 2);
+    const a = route[i]!;
+    const b = route[i + 1]!;
+    debug.addProbe(w.key, (a.x + b.x) / 2, (a.y + b.y) / 2);
+    sfx.play('place');
+  }
+
+  function recordWire(): void {
+    const w = wireRun;
+    if (!w) return;
+    if (!analyzer.add(w.key, w.name)) {
+      toast('The analyzer records at most 8 signals: remove one first.', 'warn');
+      return;
+    }
+    toast(`Recording ${w.name}. Open the Analyzer tab (L) to watch it.`, 'ok');
+  }
+
+  function stickWire(level: 0 | 1): void {
+    const w = wireRun;
+    if (!w) return;
+    const bit = Math.min(stickBit, w.bits - 1);
+    sim.fault({ kind: 'stuck', port: w.key, bit, level });
+    const b = bitName(w.kind, w.width, bit);
+    toast(
+      `${w.name}${b ? ` ${b}` : ''} is stuck at ${level} now. Repair it here or in the Problems tab.`,
+      'warn',
+      6000,
+    );
+  }
+
   // ------------------------------------------------------------ notes
 
   function setNoteText(text: string): void {
@@ -307,6 +377,14 @@
 
   function dive(): void {
     if (part && zoom.dive(part.id)) ctl.cancel();
+  }
+
+  function openLab(): void {
+    if (part) lab.open(part.id);
+  }
+
+  function editProgram(): void {
+    if (part) code.edit(part.id);
   }
 
   const LENS_TYPES = new Set(['cpu', 'ram', 'rom']);
@@ -383,6 +461,20 @@
       {#if part.type === 'chip' || LENS_TYPES.has(part.type)}
         <button class="btn btn-sm btn-primary" onclick={dive} title="Look inside (double-click)">
           <Icon name="dive" size={16} /> Look inside
+        </button>
+      {/if}
+      {#if part.type === 'cpu'}
+        <button
+          class="btn btn-sm"
+          onclick={openLab}
+          title="Change how its instructions work, or invent new ones"
+        >
+          <Icon name="layers" size={16} /> Microcode Lab
+        </button>
+      {/if}
+      {#if part.type === 'rom' || part.type === 'ram'}
+        <button class="btn btn-sm" onclick={editProgram} title="Write a program for it in assembly (E)">
+          <Icon name="code" size={16} /> Edit program
         </button>
       {/if}
       <button class="btn btn-sm" aria-expanded={showExplain} onclick={() => (showExplain = !showExplain)}>
@@ -629,6 +721,51 @@
         {/each}
       </div>
     </section>
+    {#if wireRun}
+      <section class="tinker">
+        <h3>Tinker</h3>
+        <p class="small">
+          Carrying now: <b class="mono now">{wireNow?.text ?? '—'}</b>
+        </p>
+        <div class="actions">
+          <button class="btn btn-sm" onclick={probeWire} title="Pin a live readout to this wire">
+            <Icon name="probe" size={16} /> Probe
+          </button>
+          <button
+            class="btn btn-sm"
+            onclick={recordWire}
+            disabled={analyzer.has(wireRun.key)}
+            title="Record it in the logic analyzer"
+          >
+            <Icon name="wave" size={16} />
+            {analyzer.has(wireRun.key) ? 'Recording' : 'Record'}
+          </button>
+        </div>
+        <div class="stick">
+          <span class="small">Break it:</span>
+          {#if wireRun.bits > 1}
+            <select bind:value={stickBit} aria-label="Which bit">
+              {#each Array.from({ length: wireRun.bits }, (_, i) => wireRun.bits - 1 - i) as b (b)}
+                <option value={b}>{bitName(wireRun.kind, wireRun.width, b)}</option>
+              {/each}
+            </select>
+          {/if}
+          <button class="btn btn-sm" onclick={() => stickWire(0)}>Stuck at 0</button>
+          <button class="btn btn-sm" onclick={() => stickWire(1)}>Stuck at 1</button>
+        </div>
+        {#each wireFaults as f, i (i)}
+          {#if f.kind === 'stuck'}
+            <p class="fault small">
+              <Icon name="bolt" size={16} />
+              <span>
+                {bitName(wireRun.kind, wireRun.width, f.bit) || 'This wire'} stuck at {f.level}
+              </span>
+              <button class="btn btn-sm btn-ok" onclick={() => sim.repair(f.port, f.bit)}>Repair</button>
+            </p>
+          {/if}
+        {/each}
+      </section>
+    {/if}
     <div class="actions">
       <button class="btn btn-sm" disabled={!selWire.path} onclick={straighten}>
         <Icon name="wire" size={16} /> Straighten
@@ -807,6 +944,9 @@
         <li><kbd>[</kbd> <kbd>]</kbd> visit parts one by one</li>
         <li>Double-click a chip, CPU or memory to look inside · <kbd>Esc</kbd> back out</li>
         <li><kbd>Ctrl</kbd>+<kbd>G</kbd> make a chip from the selection</li>
+        <li><kbd>P</kbd> probe a wire · <kbd>K</kbd> cut a wire</li>
+        <li><kbd>E</kbd> code editor · <kbd>L</kbd> logic analyzer</li>
+        <li><kbd>R</kbd> run · <kbd>S</kbd> step · <kbd>B</kbd> step back</li>
       </ul>
     </section>
   {/if}
@@ -858,6 +998,32 @@
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
+  }
+  .tinker .now {
+    font-size: 19px;
+    color: var(--ui-accent);
+    font-weight: normal;
+  }
+  .stick {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .stick select {
+    font-size: 16px;
+    min-height: 28px;
+  }
+  .fault {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    color: var(--ui-warn);
+  }
+  .fault span {
+    flex: 1;
+    color: var(--ui-text);
   }
   section {
     display: flex;

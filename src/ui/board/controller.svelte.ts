@@ -9,7 +9,16 @@ import { BOARD_FORMAT, defOf, type ChipDef, type PortKind, type Props } from '..
 import { AddChipDefs, Batch, MoveItems, SetProps, UpdateNote, type Command } from '../state/commands';
 import { getClip, setClip } from '../state/clipboard';
 import { doc, NO_SELECTION, selectionOf, selectionSize, type Selection } from '../state/doc.svelte';
-import { addNote, connect, copyItems, pasteItems, placePart, remove, splitWire } from '../state/edits';
+import {
+  addNote,
+  connect,
+  copyItems,
+  pasteItems,
+  placePart,
+  remove,
+  snapToRoute,
+  splitWire,
+} from '../state/edits';
 import { toast } from '../state/toast.svelte';
 import { Camera, DEFAULT_ZOOM } from './camera';
 import {
@@ -76,7 +85,12 @@ export interface ControllerHooks {
   editNote?(noteId: string): void;
   /** Esc with nothing to cancel or deselect: go up a zoom level. Return true if it did. */
   back?(): boolean;
+  /** The probe tool touched a wire (or a pin) at `at`: pin a readout to `part:port` there. */
+  probe?(partId: string, port: string, at: Pt): void;
 }
+
+/** What a click does: select and wire (normal), pin probes to wires, or cut wires. */
+export type Tool = 'select' | 'probe' | 'cut';
 
 interface PointerInfo {
   x: number;
@@ -133,6 +147,8 @@ export class BoardController {
   wiring = $state(false);
   /** The camera's zoom (CSS pixels per cell), as reactive state for the toolbar. */
   zoomLevel = $state(DEFAULT_ZOOM);
+  /** The tool in hand (P probe, K cut; Esc goes back to select). */
+  tool = $state<Tool>('select');
   /** Set by the canvas: draw a new frame soon. */
   onFrame: (() => void) | null = null;
   /** Fit the board to the view as soon as the canvas knows its size. */
@@ -421,11 +437,18 @@ export class BoardController {
     ) {
       this.setOverlay({ hoverPort, hoverPart, hoverWire, hoverNote });
       this.hideTip();
-      const text = this.describe(hit);
-      this.status = text;
-      if (text && (hit.kind === 'port' || hit.kind === 'wire')) {
-        this.tipTimer = setTimeout(() => (this.tip = { x: p.x, y: p.y, text }), 450);
+      if (this.tool === 'select') {
+        const text = this.describe(hit);
+        this.status = text;
+        if (text && (hit.kind === 'port' || hit.kind === 'wire')) {
+          this.tipTimer = setTimeout(() => (this.tip = { x: p.x, y: p.y, text }), 450);
+        }
       }
+    }
+    if (this.tool !== 'select') {
+      const target = hit.kind === 'wire' || (this.tool === 'probe' && hit.kind === 'port');
+      this.cursor = this.space ? 'grab' : target ? 'crosshair' : 'default';
+      return;
     }
     this.cursor = this.space
       ? 'grab'
@@ -512,6 +535,7 @@ export class BoardController {
       now - this.lastClick.time < 350 &&
       Math.hypot(m.screen.x - this.lastClick.x, m.screen.y - this.lastClick.y) < 6;
     this.lastClick = { time: now, x: m.screen.x, y: m.screen.y };
+    if (this.tool !== 'select' && this.useTool(hit, m.world)) return;
     if (m.interacted && hit.kind === 'part') {
       this.interact(hit.part, m.world, false);
       doc.selectIds({ parts: [hit.part.part.id] });
@@ -560,6 +584,45 @@ export class BoardController {
       default:
         if (!m.shift) doc.clearSelection();
     }
+  }
+
+  /** The probe or the scissors touched something. Returns true if it did anything. */
+  private useTool(hit: Hit, at: Pt): boolean {
+    if (this.tool === 'probe') {
+      if (hit.kind === 'wire') {
+        const route = doc.layout.route(hit.wire);
+        const spot = route && route.length > hit.segment + 1 ? snapToRoute(route, hit.segment, at) : at;
+        this.hooks.probe?.(hit.wire.a.part, hit.wire.a.port, spot);
+        return true;
+      }
+      if (hit.kind === 'port') {
+        this.hooks.probe?.(hit.port.partId, hit.port.def.id, hit.port.tip);
+        return true;
+      }
+      return false;
+    }
+    if (this.tool === 'cut' && hit.kind === 'wire') {
+      const cmd = remove(doc.target, { wires: [hit.wire.id] });
+      if (!cmd) return false;
+      doc.run(Object.assign(cmd, { label: 'Cut a wire' }));
+      doc.seal();
+      sfx.play('snip');
+      this.status = 'Snip! The wire is cut. Undo (Ctrl+Z) joins it again.';
+      return true;
+    }
+    return false;
+  }
+
+  setTool(tool: Tool): void {
+    if (this.mode.kind === 'place' || this.mode.kind === 'wire') this.cancel();
+    this.tool = this.tool === tool ? 'select' : tool;
+    this.cursor = this.tool === 'select' ? 'default' : 'crosshair';
+    this.status =
+      this.tool === 'probe'
+        ? 'Probe: click a wire or a pin to pin a live readout to it. Esc when done.'
+        : this.tool === 'cut'
+          ? 'Scissors: click a wire to cut it, even while the machine runs. Esc when done.'
+          : '';
   }
 
   private beginDrag(m: Extract<Mode, { kind: 'press' }>, e: PointerEvent): void {
@@ -939,6 +1002,7 @@ export class BoardController {
     }
     if (key === 'Escape') {
       if (this.mode.kind !== 'idle') this.cancel();
+      else if (this.tool !== 'select') this.setTool('select');
       else if (selectionSize(doc.selection)) doc.clearSelection();
       else return this.hooks.back?.() ?? false;
       return true;
@@ -999,6 +1063,14 @@ export class BoardController {
       case 'n':
       case 'N':
         this.addNoteAtCenter();
+        return true;
+      case 'p':
+      case 'P':
+        this.setTool('probe');
+        return true;
+      case 'k':
+      case 'K':
+        this.setTool('cut');
         return true;
       case '[':
       case ']':

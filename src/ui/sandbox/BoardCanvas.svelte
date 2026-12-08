@@ -11,7 +11,7 @@
   import { onPaletteChange } from '../../styles/tokens';
   import type { BoardController } from '../board/controller.svelte';
   import { PacketAnimator } from '../board/packets';
-  import { netLooks, render, type NetLevel, type NetLooks } from '../board/render';
+  import { netLooks, render, type NetLevel, type NetLooks, type ProbeMark } from '../board/render';
   import { doc } from '../state/doc.svelte';
   import { settings } from '../state/settings.svelte';
 
@@ -31,6 +31,8 @@
     running?: boolean;
     /** Problems to mark on parts (default: those found by checking the board). */
     problems?: readonly Diagnostic[];
+    /** Probes pinned to wires on this level, with their live values. */
+    probes?: readonly ProbeMark[];
   }
   let {
     controller: ctl,
@@ -41,6 +43,7 @@
     packets = false,
     running = false,
     problems,
+    probes = [],
   }: Props = $props();
 
   const animator = new PacketAnimator();
@@ -136,6 +139,7 @@
       overlay: moving?.length ? { ...ctl.overlay, packets: moving } : ctl.overlay,
       time: now,
       minimap: settings.data.minimap && doc.target.parts.length > 0,
+      probes,
     });
     const flash = ctl.overlay.flash;
     if ((flash && flash.until > now) || animator.active) invalidate();
@@ -163,6 +167,7 @@
     void doc.scope;
     void badges;
     void shownViews;
+    void probes;
     void settings.data.minimap;
     void settings.data.theme;
     void settings.data.wireStyle;

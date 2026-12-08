@@ -134,6 +134,11 @@ export class Cpu extends PartRuntime implements SimComponent {
   stepped = false;
   /** Set when an instruction finished; the machine clears it (instruction stepping). */
   boundary = false;
+  /**
+   * Called at every instruction boundary while set: the machine uses it for breakpoints on
+   * instructions and conditions (it stays null when there are none, so it costs nothing).
+   */
+  onBoundary: ((cpu: Cpu) => void) | null = null;
   /** Highest clock this CPU is rated for. */
   maxHz = 1_000_000;
   /**
@@ -426,8 +431,9 @@ export class Cpu extends PartRuntime implements SimComponent {
     this.phase = PHASE_FETCH;
     this.step = 0;
     this.boundary = true;
-    if (this.breakpoints[this.pc] && !this.halted)
-      this.ctx.breakpoint({ kind: 'pc', part: this.id, addr: this.pc });
+    if (this.halted) return;
+    if (this.breakpoints[this.pc]) this.ctx.breakpoint({ kind: 'pc', part: this.id, addr: this.pc });
+    this.onBoundary?.(this);
   }
 
   private record(st: CStep, skipped: boolean, waiting: boolean): void {

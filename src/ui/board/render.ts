@@ -150,6 +150,13 @@ export interface Overlay {
   packets?: { points: Pt[]; t: number; color: number; label?: string }[];
 }
 
+export interface ProbeMark {
+  x: number;
+  y: number;
+  text: string;
+  color: number;
+}
+
 export interface RenderInput {
   layout: BoardLayout;
   camera: Camera;
@@ -167,6 +174,8 @@ export interface RenderInput {
   /** Milliseconds, for blinking and flashing. */
   time: number;
   minimap: boolean;
+  /** Probes pinned to wires: where (cells), the live value as text, and a colour. */
+  probes?: readonly ProbeMark[];
 }
 
 // ------------------------------------------------------------------ grid
@@ -444,6 +453,38 @@ export function render(ctx: CanvasRenderingContext2D, st: RenderInput): void {
       ctx.fillStyle = color(BONE);
       ctx.fillRect(bx + Math.round(bs / 2 - u / 2), by + u * 2, u, u * 3);
       ctx.fillRect(bx + Math.round(bs / 2 - u / 2), by + u * 6, u, u);
+    }
+  }
+
+  // ---- probes: a pin on the wire and a flag with the live value
+  if (st.probes?.length) {
+    const scale = Math.max(1, Math.round(dpr * (z >= 24 * dpr ? 3 : 2)));
+    for (const pr of st.probes) {
+      const px = sx(pr.x);
+      const py = sy(pr.y);
+      const m = Math.max(3 * dpr, Math.round(z * 0.3));
+      ctx.fillStyle = color(VOID);
+      ctx.fillRect(px - m - dpr, py - m - dpr, m * 2 + 2 * dpr, m * 2 + 2 * dpr);
+      ctx.fillStyle = color(pr.color);
+      ctx.fillRect(px - m, py - m, m * 2, m * 2);
+      // The stem and the flag, up and to the right of the pin.
+      const stem = Math.max(6 * dpr, Math.round(z * 0.9));
+      ctx.fillStyle = color(VOID);
+      ctx.fillRect(px - dpr, py - m - stem - dpr, 3 * dpr, stem + dpr);
+      ctx.fillStyle = color(pr.color);
+      ctx.fillRect(px, py - m - stem, dpr, stem);
+      const text = pr.text.toUpperCase();
+      const tw = (text.length * 4 - 1) * scale;
+      const fh = 5 * scale + scale * 4;
+      const fx = px;
+      const fy = py - m - stem - fh;
+      ctx.fillStyle = color(VOID);
+      ctx.fillRect(fx - dpr, fy - dpr, tw + scale * 4 + 2 * dpr, fh + 2 * dpr);
+      ctx.fillStyle = color(pr.color);
+      ctx.fillRect(fx, fy, tw + scale * 4, fh);
+      ctx.fillStyle = color(VOID);
+      ctx.fillRect(fx + scale, fy + scale, tw + scale * 2, fh - scale * 2);
+      drawText(ctx, text, fx + scale * 2, fy + scale * 2, color(pr.color), scale);
     }
   }
 

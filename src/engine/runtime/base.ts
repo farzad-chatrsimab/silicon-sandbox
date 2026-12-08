@@ -16,9 +16,15 @@ export interface SoundEvent {
 }
 
 export interface BreakInfo {
-  kind: 'pc' | 'watch' | 'halt';
+  /**
+   * `pc`: reached a breakpoint address. `watch`: wrote to a watched address. `halt`: ran
+   * HLT. `opcode`: about to run a watched instruction. `condition`: a condition became true.
+   */
+  kind: 'pc' | 'watch' | 'halt' | 'opcode' | 'condition';
   part: string;
   addr: number;
+  /** The condition that became true, or the instruction about to run. */
+  text?: string;
 }
 
 /** What a part can reach while it runs. */

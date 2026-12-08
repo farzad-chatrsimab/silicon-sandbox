@@ -112,7 +112,8 @@ export interface DiagText {
 
 /** Where the bus reports problems. The text is built lazily: repeats are cheap. */
 export interface DiagnosticSink {
-  diag(code: string, severity: Severity, parts: string[], text: () => DiagText): void;
+  /** Repeats of the same code, parts and `detail` key are counted, not listed again. */
+  diag(code: string, severity: Severity, parts: string[], text: () => DiagText, detail?: string): void;
 }
 
 export interface BusSnapshot {
@@ -153,6 +154,9 @@ export class BusFabric {
   private eventCount = 0;
   /** Listeners for value changes on particular nets (bus taps). */
   private watchers: (((value: number) => void)[] | undefined)[] = [];
+  /** Nets the logic analyzer records (1 = call {@link onTrace} when a value moves). */
+  traced: Uint8Array;
+  onTrace: ((net: number, value: number) => void) | null = null;
 
   constructor(
     netCount: number,
@@ -163,6 +167,7 @@ export class BusFabric {
     this.stuck0 = new Int32Array(netCount);
     this.stuck1 = new Int32Array(netCount);
     this.ctrlLines = new Int32Array(netCount);
+    this.traced = new Uint8Array(netCount);
   }
 
   /** Call `fn` whenever a value moves on `net`. */
@@ -208,6 +213,7 @@ export class BusFabric {
     e.to = to;
     e.time = this.now;
     e.id = this.eventCount;
+    if (this.traced[net]) this.onTrace?.(net, value);
     const w = this.watchers[net];
     if (w) for (const fn of w) fn(value);
   }
@@ -233,7 +239,13 @@ export class BusFabric {
   setWait(m: BusMaster, waiting: boolean): void {
     if (m.ctrlNet < 0) return;
     const v = waiting ? this.ctrlLines[m.ctrlNet]! | CTRL_WAIT : this.ctrlLines[m.ctrlNet]! & ~CTRL_WAIT;
-    this.ctrlLines[m.ctrlNet] = v;
+    this.setCtrl(m.ctrlNet, v);
+  }
+
+  private setCtrl(net: number, v: number): void {
+    if (this.ctrlLines[net] === v) return;
+    this.ctrlLines[net] = v;
+    if (this.traced[net]) this.onTrace?.(net, v);
   }
 
   waitStates(m: BusMaster, space: Space, addr: number, write: boolean): number {
@@ -361,7 +373,7 @@ export class BusFabric {
     }
     if (m.ctrlNet >= 0) {
       const cur = this.ctrlLines[m.ctrlNet]!;
-      this.ctrlLines[m.ctrlNet] = on ? cur | CTRL_IRQ : cur & ~CTRL_IRQ;
+      this.setCtrl(m.ctrlNet, on ? cur | CTRL_IRQ : cur & ~CTRL_IRQ);
     }
     return on;
   }

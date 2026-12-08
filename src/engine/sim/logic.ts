@@ -99,6 +99,9 @@ export class LogicSim {
   private timerTags: number[] = [];
   /** Total events processed (a rough measure of work done). */
   events = 0;
+  /** Nets the logic analyzer records (1 = call {@link onTrace} when it changes). */
+  traced: Uint8Array = new Uint8Array(0);
+  onTrace: ((net: number) => void) | null = null;
 
   /** Allocate `widths.length` nets (width 0 = not a logic net, never simulated). */
   initNets(widths: number[]): void {
@@ -113,6 +116,7 @@ export class LogicSim {
     this.netStuck0 = new Int32Array(n);
     this.netStuck1 = new Int32Array(n);
     this.netChanged = new Float64Array(n).fill(-1);
+    this.traced = new Uint8Array(n);
     this.netToggles = new Int32Array(n);
     this.netWindow = new Float64Array(n);
     this.netDrivers = Array.from({ length: n }, () => []);
@@ -168,6 +172,7 @@ export class LogicSim {
     this.netVal[net] = this.netVal[net]! & ~x;
     this.netX[net] = 0;
     this.netChanged[net] = this.now;
+    if (this.traced[net]) this.onTrace?.(net);
     for (const c of this.netFanout[net]!) this.wake(c);
     return true;
   }
@@ -426,6 +431,7 @@ export class LogicSim {
       this.netZ[net] = 0;
       this.listener.onOscillation?.(net);
     }
+    if (this.traced[net]) this.onTrace?.(net);
 
     const fan = this.netFanout[net]!;
     for (let i = 0; i < fan.length; i++) this.mark(fan[i]!, epoch);

@@ -96,6 +96,36 @@
     </button>
   </div>
 
+  <div class="group" role="group" aria-label="Tools">
+    <button
+      class="btn btn-ghost btn-icon toggle"
+      aria-pressed={ctl.tool === 'select'}
+      onclick={() => ctl.setTool('select')}
+      title="Select, move and wire (Esc)"
+      aria-label="Select tool"
+    >
+      <Icon name="select" size={24} />
+    </button>
+    <button
+      class="btn btn-ghost btn-icon toggle"
+      aria-pressed={ctl.tool === 'probe'}
+      onclick={() => ctl.setTool('probe')}
+      title="Probe: click a wire to pin a live readout (P)"
+      aria-label="Probe tool"
+    >
+      <Icon name="probe" size={24} />
+    </button>
+    <button
+      class="btn btn-ghost btn-icon toggle"
+      aria-pressed={ctl.tool === 'cut'}
+      onclick={() => ctl.setTool('cut')}
+      title="Scissors: click a wire to cut it, even while running (K)"
+      aria-label="Cut tool"
+    >
+      <Icon name="cut" size={24} />
+    </button>
+  </div>
+
   <div class="problems" bind:this={problemsBox}>
     <button
       class="btn btn-ghost pbtn"

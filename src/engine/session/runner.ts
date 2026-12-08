@@ -7,7 +7,7 @@
  * how much real time passed. That keeps it deterministic and testable.
  */
 import { compileBoard } from '../compiler';
-import { Machine, TICKS_PER_SECOND, type MachineSnapshot, type StopReason } from '../machine';
+import { Machine, TICKS_PER_SECOND, type DebugSpec, type MachineSnapshot, type StopReason } from '../machine';
 import type { BreakInfo } from '../runtime/base';
 import type { Board, Props } from '../types';
 import type { RunnerCommand, RunnerEvent, RunnerStatus, TimelineInfo } from './protocol';
@@ -49,6 +49,11 @@ export class Runner {
   private sinceSnapshot = 0;
   private sinceFrame = 0;
   private sinceStorage = 0;
+  /** Wires the logic analyzer records: kept here so every new machine records them too. */
+  private tracePorts: string[] = [];
+  private traceId = 0;
+  /** Breakpoints per CPU, also kept here so a power cycle doesn't forget them. */
+  private debugSpecs = new Map<string, DebugSpec>();
   private readonly opts: Required<Omit<RunnerOptions, 'seed'>> & { seed?: number };
 
   constructor(
@@ -179,6 +184,19 @@ export class Runner {
       case 'watches':
         m?.setWatches(cmd.cpu, cmd.addrs);
         return;
+      case 'debug': {
+        this.debugSpecs.set(cmd.cpu, cmd.spec);
+        if (!m) return;
+        const errors = m.setDebug(cmd.cpu, cmd.spec);
+        this.emit({ type: 'debugErrors', cpu: cmd.cpu, errors });
+        return;
+      }
+      case 'trace':
+        this.tracePorts = cmd.ports.slice();
+        this.traceId = cmd.id ?? 0;
+        m?.setTrace(this.tracePorts, this.traceId);
+        this.frame(false);
+        return;
       case 'poke':
         m?.poke(cmd.id, cmd.offset, cmd.value);
         this.frame(false);
@@ -189,6 +207,10 @@ export class Runner {
         return;
       case 'fault':
         m?.injectFault(cmd.fault);
+        this.frame(false);
+        return;
+      case 'repair':
+        m?.repairFault(cmd.port, cmd.bit);
         this.frame(false);
         return;
       case 'clearFaults':
@@ -218,6 +240,7 @@ export class Runner {
     this.board = structuredCloneBoard(board);
     if (!this.machine || fresh || !before) {
       this.machine = new Machine(compileBoard(this.board), { seed: this.opts.seed });
+      this.reapply(this.machine);
       this.resetTimeline();
       if (fresh) this.running = false;
       return;
@@ -234,8 +257,15 @@ export class Runner {
   private rebuild(board: Board): void {
     const carry = this.machine?.carry();
     this.machine = new Machine(compileBoard(board), { carry, seed: this.opts.seed });
+    this.reapply(this.machine);
     // Snapshots belong to the old machine: the history starts again from here.
     this.resetTimeline();
+  }
+
+  /** A new machine records the same wires and stops at the same breakpoints. */
+  private reapply(m: Machine): void {
+    if (this.tracePorts.length) m.setTrace(this.tracePorts, this.traceId);
+    for (const [cpu, spec] of this.debugSpecs) m.setDebug(cpu, spec);
   }
 
   // ---------------------------------------------------------------- time

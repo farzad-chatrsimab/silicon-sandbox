@@ -33,8 +33,9 @@ in one. Drop parts onto a motherboard, wire them up, flip the power switch and w
   why it matters.
 - **Zoom through abstraction levels:** system view → inside the CPU → logic gates.
 - **A real (tiny) CPU:** an original 8-bit educational processor with visible, editable microcode.
-- **Assembler and editor** with syntax highlighting, inline errors and a machine-code view.
-- **Tinkering tools:** probes, logic analyzer, breakpoints, rewind, fault injection, Microcode Lab.
+- **Assembler and editor** with syntax highlighting, inline errors, a machine-code view and ten example programs.
+- **Tinkering tools:** probes, a logic analyzer, watches and breakpoints, rewind, wire cutters, fault injection and a
+  Microcode Lab where you can invent your own instructions ([guide](docs/TOOLS.md)).
 - **Custom chips:** package a group of parts into your own chip, give it a pixel icon and reuse it on any board
   ([how](docs/CUSTOM_CHIPS.md)).
 - **Share builds** as a link and remix other people's.
@@ -68,18 +69,19 @@ npm run dev
 
 Then open http://localhost:5173/silicon-sandbox/.
 
-| Script             | What it does                        |
-| ------------------ | ----------------------------------- |
-| `npm run dev`      | Dev server with hot reload          |
-| `npm run build`    | Production build into `dist/`       |
-| `npm run preview`  | Serve the production build locally  |
-| `npm test`         | Unit tests (Vitest)                 |
-| `npm run test:e2e` | End-to-end smoke tests (Playwright) |
-| `npm run lint`     | ESLint and Prettier check           |
-| `npm run format`   | Format all files                    |
-| `npm run check`    | Type-check Svelte and TypeScript    |
+| Script             | What it does                       |
+| ------------------ | ---------------------------------- |
+| `npm run dev`      | Dev server with hot reload         |
+| `npm run build`    | Production build into `dist/`      |
+| `npm run preview`  | Serve the production build locally |
+| `npm test`         | Unit tests (Vitest)                |
+| `npm run test:e2e` | End-to-end tests (Playwright)      |
+| `npm run lint`     | ESLint and Prettier check          |
+| `npm run format`   | Format all files                   |
+| `npm run check`    | Type-check Svelte and TypeScript   |
 
-The first time you run the end-to-end tests, install a browser with `npx playwright install chromium`.
+The first time you run the end-to-end tests, install a browser with `npx playwright install chromium`, or use the
+Chrome you already have with `PW_CHANNEL=chrome npm run test:e2e`.
 
 ## Deploy to GitHub Pages
 
@@ -115,7 +117,7 @@ Default memory map: ROM `00–7F`, RAM `80–EF`, memory-mapped devices `F0–FF
 - [x] Phase 3: canvas sandbox (drawer, wiring, inspector, undo/redo, save/share)
 - [x] Phase 4: running and visualising (worker, stepping, packets, rewind)
 - [x] Phase 5: zoom levels, logic gates, custom chips
-- [ ] Phase 6: tinkering tools, Microcode Lab, code editor, example programs
+- [x] Phase 6: tinkering tools, Microcode Lab, code editor, example programs
 - [ ] Phase 7: Field Guide, scenarios, challenges, narration, discoveries
 - [ ] Phase 8: sound, CRT, accessibility, mobile, polish
 

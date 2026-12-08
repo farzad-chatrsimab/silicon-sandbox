@@ -101,7 +101,7 @@ describe('logic gates', () => {
     const m = createMachine(b.build());
     m.runFor(10);
     expect(state(m, lamp)).toBe(0);
-    m.injectFault({ kind: 'stuck', net: m.net(t, 'Y'), bit: 0, level: 1 });
+    m.injectFault({ kind: 'stuck', port: `${t}:Y`, bit: 0, level: 1 });
     m.runFor(10);
     expect(state(m, lamp)).toBe(1);
     m.clearFaults();

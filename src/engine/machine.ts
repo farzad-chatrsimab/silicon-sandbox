@@ -19,6 +19,7 @@ import {
 } from './bus';
 import type { CompiledBoard, CompiledPart } from './compiler';
 import { Cpu, type CpuRegister } from './cpu/cpu';
+import { compileExpr, isExprError, type CompiledExpr, type ExprEnv, type ExprRegister } from './debug/expr';
 import { Cache } from './devices/cache';
 import { Display } from './devices/display';
 import { InterruptController, Timer } from './devices/interrupts';
@@ -55,6 +56,8 @@ export interface MachineCarry {
   faults: Fault[];
   breakpoints: Record<string, number[]>;
   watches: Record<string, number[]>;
+  /** Instruction and condition breakpoints per CPU. */
+  debug?: Record<string, DebugSpec>;
 }
 
 export interface MachineSnapshot {
@@ -66,9 +69,29 @@ export interface MachineSnapshot {
   faults: Fault[];
 }
 
+/**
+ * Something broken on purpose. `stuck`: one bit of the wire at `port` (`part:port`, as in
+ * `CompiledBoard.portNet`) is forced to 0 or 1 whatever drives it, until repaired; keyed
+ * by a pin rather than a net number, it survives edits to the board. `flip`: one bit of a
+ * CPU register or a byte of memory (`target` = register name or offset) flips, once.
+ */
 export type Fault =
-  | { kind: 'stuck'; net: number; bit: number; level: 0 | 1 }
+  | { kind: 'stuck'; port: string; bit: number; level: 0 | 1 }
   | { kind: 'flip'; part: string; target: string; bit: number };
+
+/** Breakpoints of one CPU (see {@link Machine.setDebug}). */
+export interface DebugSpec {
+  /** Stop before running the instruction at these addresses. */
+  pcs: number[];
+  /** Stop when the CPU writes to these memory addresses. */
+  writes: number[];
+  /** Stop before running any instruction with one of these opcodes. */
+  opcodes: number[];
+  /** Stop when one of these expressions (see `debug/expr.ts`) turns true. */
+  conditions: string[];
+  /** Labels and constants the conditions may use. */
+  symbols?: Record<string, number>;
+}
 
 export interface RuntimeDiagnostic extends Diagnostic {
   time: number;
@@ -106,6 +129,27 @@ export interface MachineFrame {
   events: BusEvent[];
   diagnostics: RuntimeDiagnostic[] | null;
   sounds: SoundEvent[];
+  /**
+   * Logic analyzer samples since the last frame, five numbers each: channel, time, value,
+   * unknown bits, floating bits (see {@link Machine.setTrace}). Null when nothing changed.
+   */
+  trace: Float64Array | null;
+  /** Time from which samples were dropped because too many arrived at once (-1 = none). */
+  traceGap: number;
+  /** Which `setTrace` call the channel numbers refer to. */
+  traceId: number;
+  /** Wires broken on purpose and still broken. */
+  faults: Fault[];
+}
+
+/** Most analyzer samples kept between two frames. */
+const TRACE_MAX = 8192;
+
+/** Debugger state of one CPU: opcodes to stop at, and conditions with their last value. */
+interface CpuDebug {
+  opcodes: Uint8Array;
+  anyOpcode: boolean;
+  conditions: { text: string; expr: CompiledExpr; was: boolean }[];
 }
 
 const MAX_DIAGNOSTICS = 120;
@@ -145,6 +189,14 @@ export class Machine implements Ctx {
   private compiledById = new Map<string, CompiledPart>();
   /** Component index of the loop kicker (-1 = the board has no loops of gates). */
   private kicker = -1;
+  private debugSpecs = new Map<string, DebugSpec>();
+  private debugState = new Map<string, CpuDebug>();
+  /** Logic analyzer: the net of each channel (-1 = not wired), and the channels on each net. */
+  private traceNets: number[] = [];
+  private traceOf = new Map<number, number[]>();
+  private traceBuf: number[] = [];
+  private traceGap = -1;
+  private traceId = 0;
 
   constructor(
     readonly compiled: CompiledBoard,
@@ -157,6 +209,10 @@ export class Machine implements Ctx {
       onConflict: (net) => this.onShort(net),
       onOscillation: (net) => this.onOscillation(net),
     };
+    this.sim.onTrace = (net) =>
+      this.traceNet(net, this.sim.netVal[net]!, this.sim.netX[net]!, this.sim.netZ[net]!);
+    this.fabric.onTrace = (net, value) =>
+      this.traceNet(net, value < 0 ? 0 : value & 0xff, 0, value < 0 ? 0xff : 0);
     for (const p of compiled.parts) this.compiledById.set(p.id, p);
     for (const m of compiled.masters) {
       const name = this.compiledById.get(m.id)?.name ?? m.id;
@@ -350,7 +406,12 @@ export class Machine implements Ctx {
     }
     for (const part of this.parts.values()) if (part instanceof BusTap) part.start();
     if (carry) {
-      for (const f of carry.faults) this.applyFault(f);
+      // Wires broken on purpose stay broken (and explained) across edits to the board.
+      this.faults = carry.faults.filter((f) => f.kind === 'stuck');
+      for (const f of this.faults) {
+        this.applyFault(f);
+        this.explainFault(f);
+      }
       for (const [id, list] of Object.entries(carry.breakpoints)) {
         const cpu = this.cpu(id);
         if (cpu) for (const a of list) cpu.breakpoints[a & 0xff] = 1;
@@ -359,6 +420,7 @@ export class Machine implements Ctx {
         const cpu = this.cpu(id);
         if (cpu) for (const a of list) cpu.watches[a & 0xff] = 1;
       }
+      for (const [id, spec] of Object.entries(carry.debug ?? {})) this.setDebug(id, spec);
     }
     this.sim.evaluateAll();
   }
@@ -412,8 +474,8 @@ export class Machine implements Ctx {
 
   // ---------------------------------------------------------------- Ctx
 
-  diag(code: string, severity: Severity, parts: string[], text: () => DiagText): void {
-    const key = code + '|' + parts.join(',');
+  diag(code: string, severity: Severity, parts: string[], text: () => DiagText, detail = ''): void {
+    const key = code + '|' + parts.join(',') + (detail ? '|' + detail : '');
     const existing = this.diags.get(key);
     if (existing) {
       existing.count++;
@@ -758,29 +820,205 @@ export class Machine implements Ctx {
     for (const a of addrs) cpu.watches[a & 0xff] = 1;
   }
 
+  /**
+   * Every breakpoint of a CPU at once: addresses, writes, instructions and conditions.
+   * Conditions stop the machine when they *turn* true (checked after every instruction),
+   * so continuing doesn't stop again at once. Returns problems with the conditions.
+   */
+  setDebug(cpuId: string, spec: DebugSpec): string[] {
+    const cpu = this.cpu(cpuId);
+    if (!cpu) return [];
+    this.debugSpecs.set(cpuId, spec);
+    this.setBreakpoints(cpuId, spec.pcs);
+    this.setWatches(cpuId, spec.writes);
+    const errors: string[] = [];
+    const opcodes = new Uint8Array(256);
+    for (const o of spec.opcodes) opcodes[o & 0xff] = 1;
+    const env = this.exprEnv(cpu);
+    const conditions: CpuDebug['conditions'] = [];
+    for (const text of spec.conditions) {
+      const expr = compileExpr(text, spec.symbols);
+      if (isExprError(expr)) {
+        errors.push(`${text}: ${expr.error}`);
+        continue;
+      }
+      conditions.push({ text, expr, was: expr.eval(env) !== 0 });
+    }
+    const state: CpuDebug = { opcodes, anyOpcode: spec.opcodes.length > 0, conditions };
+    this.debugState.set(cpuId, state);
+    cpu.onBoundary = state.anyOpcode || conditions.length ? (c) => this.checkDebug(c, state) : null;
+    return errors;
+  }
+
+  /** At an instruction boundary: about to run a watched opcode? Did a condition turn true? */
+  private checkDebug(cpu: Cpu, d: CpuDebug): void {
+    if (d.anyOpcode) {
+      const op = this.peekAddr(cpu.id, cpu.pc);
+      if (d.opcodes[op]) {
+        const def = cpu.mc.defs[op];
+        this.breakpoint({ kind: 'opcode', part: cpu.id, addr: cpu.pc, text: def?.mnemonic ?? hx(op) });
+      }
+    }
+    if (!d.conditions.length) return;
+    const env = this.exprEnv(cpu);
+    for (const c of d.conditions) {
+      const now = c.expr.eval(env) !== 0;
+      if (now && !c.was) this.breakpoint({ kind: 'condition', part: cpu.id, addr: cpu.pc, text: c.text });
+      c.was = now;
+    }
+  }
+
+  /** What debugger expressions read: a CPU's registers and memory as it sees it. */
+  exprEnv(cpu: Cpu): ExprEnv {
+    return {
+      reg: (r: ExprRegister) =>
+        r === 'z'
+          ? cpu.flags & 1
+          : r === 'c'
+            ? (cpu.flags >> 1) & 1
+            : r === 'n'
+              ? (cpu.flags >> 2) & 1
+              : cpu[r],
+      mem: (addr) => this.peekAddr(cpu.id, addr),
+    };
+  }
+
+  /**
+   * The byte at a memory address as a CPU would read it, without disturbing anything (no
+   * bus traffic, no side effects). Only memory chips answer; anything else reads 0xFF.
+   */
+  peekAddr(cpuId: string, addr: number): number {
+    const m = this.masters.get(cpuId);
+    if (!m) return 0xff;
+    for (const r of m.mem[addr & 0xff]!) {
+      if (!r.dev.isPowered()) continue;
+      if (r.dev instanceof Memory) return r.dev.peek(r.offset);
+      if (r.dev instanceof Cache) {
+        const below = this.masters.get(r.dev.id);
+        return below ? this.peekAddr(r.dev.id, addr) : 0xff;
+      }
+    }
+    return 0xff;
+  }
+
+  // ---------------------------------------------------------------- logic analyzer
+
+  /**
+   * Record these wires (`part:port` each) for the logic analyzer. Every change of their
+   * value is kept, with its exact time, and sent with the next frame.
+   */
+  setTrace(ports: string[], id = 0): void {
+    this.traceId = id;
+    for (const n of this.traceNets) if (n >= 0) this.sim.traced[n] = this.fabric.traced[n] = 0;
+    this.traceOf.clear();
+    this.traceNets = ports.map((key) => {
+      const n = this.compiled.portNet[key];
+      const kind = n === undefined ? 'none' : this.compiled.nets[n]!.kind;
+      return n === undefined || kind === 'none' || kind === 'invalid' || kind === 'pwr' ? -1 : n;
+    });
+    this.traceBuf = [];
+    this.traceGap = -1;
+    this.traceNets.forEach((n, ch) => {
+      if (n < 0) return;
+      if (this.compiled.nets[n]!.kind === 'logic') this.sim.traced[n] = 1;
+      else this.fabric.traced[n] = 1;
+      const list = this.traceOf.get(n);
+      if (list) list.push(ch);
+      else this.traceOf.set(n, [ch]);
+      // Where each channel starts.
+      const [v, x, z] = this.netNow(n);
+      this.pushSample(ch, v, x, z);
+    });
+  }
+
+  /** A net's value right now: logic nets bit by bit, buses as the last byte seen. */
+  private netNow(n: number): [number, number, number] {
+    if (this.compiled.nets[n]!.kind === 'logic')
+      return [this.sim.netVal[n]!, this.sim.netX[n]!, this.sim.netZ[n]!];
+    if (this.compiled.nets[n]!.kind === 'ctrl') return [this.fabric.ctrlLines[n]!, 0, 0];
+    const v = this.fabric.netValue[n]!;
+    return v < 0 ? [0, 0, 0xff] : [v, 0, 0];
+  }
+
+  private traceNet(net: number, val: number, x: number, z: number): void {
+    const chans = this.traceOf.get(net);
+    if (chans) for (const ch of chans) this.pushSample(ch, val, x, z);
+  }
+
+  private pushSample(ch: number, val: number, x: number, z: number): void {
+    if (this.traceBuf.length >= TRACE_MAX * 5) {
+      if (this.traceGap < 0) this.traceGap = this.sim.now;
+      return;
+    }
+    this.traceBuf.push(ch, this.sim.now, val, x, z);
+  }
+
+  /** The samples since the last call; after dropping some, each channel's current value. */
+  private takeTrace(): { trace: Float64Array | null; gap: number } {
+    const gap = this.traceGap;
+    if (gap >= 0) {
+      this.traceBuf.length = Math.min(this.traceBuf.length, (TRACE_MAX - this.traceNets.length) * 5);
+      this.traceNets.forEach((n, ch) => {
+        if (n < 0) return;
+        const [v, x, z] = this.netNow(n);
+        this.traceBuf.push(ch, this.sim.now, v, x, z);
+      });
+    }
+    const trace = this.traceBuf.length ? Float64Array.from(this.traceBuf) : null;
+    this.traceBuf = [];
+    this.traceGap = -1;
+    return { trace, gap };
+  }
+
   // ---------------------------------------------------------------- faults
 
   /** Inject a fault: a stuck wire bit, or a one-off flipped bit in a register / memory. */
   injectFault(f: Fault): void {
-    if (f.kind === 'stuck')
-      this.faults = this.faults.filter((g) => !(g.kind === 'stuck' && g.net === f.net && g.bit === f.bit));
+    if (f.kind === 'stuck') {
+      const net = this.faultNet(f);
+      this.faults = this.faults.filter(
+        (g) => !(g.kind === 'stuck' && this.faultNet(g) === net && g.bit === f.bit),
+      );
+    }
     this.applyFault(f);
     if (f.kind === 'stuck') this.faults.push(f);
+    this.explainFault(f);
+  }
+
+  /** Repair one stuck bit (the other faults stay). */
+  repairFault(port: string, bit: number): void {
+    const net = this.net(...splitPort(port));
+    const keep = this.faults.filter(
+      (g) => !(g.kind === 'stuck' && this.faultNet(g) === net && g.bit === bit),
+    );
+    const kept = new Set(keep.map((f) => (f.kind === 'stuck' ? `${f.port}#${f.bit}` : '')));
+    this.clearFaults();
+    for (const f of keep) {
+      this.applyFault(f);
+      this.explainFault(f);
+    }
+    this.faults = keep;
+    this.forgetDiags((d, key) => d.code === 'stuck-wire' && ![...kept].some((k) => key.endsWith('|' + k)));
+  }
+
+  private faultNet(f: Extract<Fault, { kind: 'stuck' }>): number {
+    return this.net(...splitPort(f.port));
   }
 
   private applyFault(f: Fault): void {
     if (f.kind === 'stuck') {
-      const n = this.compiled.nets[f.net];
-      if (!n) return;
+      const net = this.faultNet(f);
+      const n = this.compiled.nets[net];
+      if (!n || net < 0) return;
       const m = 1 << f.bit;
       if (n.kind === 'logic') {
-        const s0 = (this.sim.netStuck0[f.net]! & ~m) | (f.level ? 0 : m);
-        const s1 = (this.sim.netStuck1[f.net]! & ~m) | (f.level ? m : 0);
-        this.sim.setStuck(f.net, s0, s1);
+        const s0 = (this.sim.netStuck0[net]! & ~m) | (f.level ? 0 : m);
+        const s1 = (this.sim.netStuck1[net]! & ~m) | (f.level ? m : 0);
+        this.sim.setStuck(net, s0, s1);
       } else {
-        const s0 = (this.fabric.stuck0[f.net]! & ~m) | (f.level ? 0 : m);
-        const s1 = (this.fabric.stuck1[f.net]! & ~m) | (f.level ? m : 0);
-        this.fabric.setStuck(f.net, s0, s1);
+        const s0 = (this.fabric.stuck0[net]! & ~m) | (f.level ? 0 : m);
+        const s1 = (this.fabric.stuck1[net]! & ~m) | (f.level ? m : 0);
+        this.fabric.setStuck(net, s0, s1);
       }
       return;
     }
@@ -797,11 +1035,79 @@ export class Machine implements Ctx {
   clearFaults(): void {
     for (const f of this.faults) {
       if (f.kind !== 'stuck') continue;
-      const n = this.compiled.nets[f.net];
-      if (n?.kind === 'logic') this.sim.setStuck(f.net, 0, 0);
-      else this.fabric.setStuck(f.net, 0, 0);
+      const net = this.faultNet(f);
+      const n = this.compiled.nets[net];
+      if (!n || net < 0) continue;
+      if (n.kind === 'logic') this.sim.setStuck(net, 0, 0);
+      else this.fabric.setStuck(net, 0, 0);
     }
     this.faults = [];
+    this.forgetDiags((d) => d.code === 'stuck-wire');
+  }
+
+  private forgetDiags(match: (d: RuntimeDiagnostic, key: string) => boolean): void {
+    for (const [key, d] of [...this.diags]) {
+      if (!match(d, key)) continue;
+      this.diags.delete(key);
+      this.diagVersion++;
+    }
+  }
+
+  /** Tell the diagnostics panel what was just broken, and what to expect. */
+  private explainFault(f: Fault): void {
+    if (f.kind === 'stuck') {
+      const net = this.faultNet(f);
+      const n = this.compiled.nets[net];
+      if (!n) return;
+      const [partId, port] = splitPort(f.port);
+      const owner = this.compiledById.get(partId)?.top ?? partId;
+      const bus =
+        n.kind === 'addr'
+          ? 'address bus'
+          : n.kind === 'data'
+            ? 'data bus'
+            : n.kind === 'ctrl'
+              ? 'control bus'
+              : 'wire';
+      const bitText = n.width > 1 || n.kind !== 'logic' ? `bit ${f.bit} of the ${bus}` : `the ${bus}`;
+      const where = `${this.compiledById.get(partId)?.name ?? partId}'s ${port} pin`;
+      const effect =
+        n.kind === 'data'
+          ? `Every byte on it now has bit ${f.bit} forced to ${f.level}: instructions, operands and data all arrive changed, so expect wrong opcodes and garbled numbers.`
+          : n.kind === 'addr'
+            ? `Every address on it has bit ${f.bit} forced to ${f.level}, so the CPU reads and writes the wrong places (${f.level ? 'high' : 'low'} half of memory).`
+            : n.kind === 'ctrl'
+              ? `A control line is stuck, so reads, writes or interrupts misbehave.`
+              : `Whatever drives it, everything listening sees ${f.level}.`;
+      const key = `${f.port}#${f.bit}`;
+      this.forgetDiags((d, k) => d.code === 'stuck-wire' && k.endsWith('|' + key));
+      this.diag(
+        'stuck-wire',
+        'warning',
+        [owner],
+        () => ({
+          title: `Stuck at ${f.level}: ${bitText}`,
+          detail: `You broke ${bitText} at ${where}: it is stuck at ${f.level}. ${effect} Real chips fail like this when a pin shorts to power (stuck at 1) or to ground (stuck at 0).`,
+          fix: 'Repair it in the Problems panel (or pick the wire and choose Repair).',
+        }),
+        key,
+      );
+      return;
+    }
+    const name = this.parts.get(f.part)?.name ?? f.part;
+    const what = /^\d+$/.test(f.target)
+      ? `the byte at offset ${f.target}`
+      : `register ${f.target.toUpperCase()}`;
+    this.diag(
+      'bit-flip',
+      'info',
+      [f.part],
+      () => ({
+        title: `Flipped bit ${f.bit} of ${name}`,
+        detail: `You flipped bit ${f.bit} of ${what} in ${name}, the way a cosmic ray or a glitch would. The program carries on with the changed value: if it was code, the CPU now runs a different instruction; if it was a counter or the PC, it jumps.`,
+      }),
+      `${f.target}#${f.bit}`,
+    );
   }
 
   get activeFaults(): Fault[] {
@@ -866,6 +1172,7 @@ export class Machine implements Ctx {
       faults: this.faults.slice(),
       breakpoints,
       watches,
+      debug: Object.fromEntries(this.debugSpecs),
     };
   }
 
@@ -959,6 +1266,7 @@ export class Machine implements Ctx {
     this.sentDiagVersion = this.diagVersion;
     const sounds = this.sounds;
     this.sounds = [];
+    const { trace, gap } = this.takeTrace();
     return {
       time: this.sim.now,
       parts: this.views(!full),
@@ -966,6 +1274,18 @@ export class Machine implements Ctx {
       events,
       diagnostics,
       sounds,
+      trace,
+      traceGap: gap,
+      traceId: this.traceId,
+      faults: this.faults.slice(),
     };
   }
+}
+
+const hx = (v: number) => '0x' + (v & 0xff).toString(16).toUpperCase().padStart(2, '0');
+
+/** `chip/part:port` → [`chip/part`, `port`]. */
+function splitPort(key: string): [string, string] {
+  const i = key.lastIndexOf(':');
+  return i < 0 ? [key, ''] : [key.slice(0, i), key.slice(i + 1)];
 }
