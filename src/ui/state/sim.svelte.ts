@@ -8,6 +8,7 @@ import {
   DEFAULT_MICROCODE,
   PART_DEFS,
   type BusEvent,
+  type CpuRegister,
   type Diagnostic,
   type MachineFrame,
   type NetState,
@@ -121,7 +122,7 @@ class SimSession {
     else this.run();
   }
 
-  step(unit: 'micro' | 'instruction'): void {
+  step(unit: 'micro' | 'instruction' | 'change'): void {
     this.stepped = true;
     this.send({ type: 'step', unit });
     sfx.play('step');
@@ -155,13 +156,27 @@ class SimSession {
     this.send({ type: 'speed', speed });
   }
 
-  /** Flip a switch while running: applied at once, saved with the board, not an undo step. */
+  /**
+   * Flip a switch while running: applied at once, saved with the board, not an undo step.
+   * `partId` is on the level being shown (inside a chip, the switch is part of its design).
+   */
   live(partId: string, props: Props): void {
-    const part = doc.board.parts.find((p) => p.id === partId);
+    const part = doc.target.parts.find((p) => p.id === partId);
     if (!part) return;
     part.props = { ...props };
     doc.touchLive();
-    this.send({ type: 'setProps', id: partId, props });
+    const id = doc.flatId(partId);
+    if (id) this.send({ type: 'setProps', id, props });
+  }
+
+  /** Change a byte of RAM (or a disk) in the running machine. */
+  poke(id: string, offset: number, value: number): void {
+    this.send({ type: 'poke', id, offset, value: value & 0xff });
+  }
+
+  /** Change a CPU register by hand. */
+  setRegister(cpu: string, reg: CpuRegister, value: number): void {
+    this.send({ type: 'setRegister', cpu, reg, value: value & 0xff });
   }
 
   key(code: number, part?: string): void {

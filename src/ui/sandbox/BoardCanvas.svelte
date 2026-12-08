@@ -1,6 +1,13 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
-  import type { BusEvent, Diagnostic, PartView } from '../../engine';
+  import {
+    compileBoard,
+    type Board,
+    type BusEvent,
+    type CompiledBoard,
+    type Diagnostic,
+    type PartView,
+  } from '../../engine';
   import { onPaletteChange } from '../../styles/tokens';
   import type { BoardController } from '../board/controller.svelte';
   import { PacketAnimator } from '../board/packets';
@@ -45,18 +52,57 @@
   let dpr = 1;
 
   // Net colours only change when the board is recompiled or re-laid out.
-  let looksCache: { compiled: unknown; layout: unknown; looks: NetLooks } | null = null;
+  let looksCache: { compiled: unknown; layout: unknown; prefix: string; looks: NetLooks } | null = null;
+  let standalone: { target: Board; version: number; compiled: CompiledBoard } | null = null;
   function looks(): NetLooks {
-    const compiled = doc.compiled;
     const layout = doc.layout;
-    if (!looksCache || looksCache.compiled !== compiled || looksCache.layout !== layout) {
-      looksCache = { compiled, layout, looks: netLooks(compiled, layout) };
+    let compiled = doc.compiled;
+    let prefix = '';
+    const top = doc.scope[doc.scope.length - 1];
+    if (top?.instance) {
+      // Inside a chip on the board: its wires are nets of the whole board, named `chip/…`.
+      prefix = top.instance + '/';
+    } else if (top) {
+      // A design with no copy on the board: check it on its own.
+      if (!standalone || standalone.target !== doc.target || standalone.version !== doc.version)
+        standalone = { target: doc.target, version: doc.version, compiled: compileBoard(doc.target) };
+      compiled = standalone.compiled;
+    }
+    if (
+      !looksCache ||
+      looksCache.compiled !== compiled ||
+      looksCache.layout !== layout ||
+      looksCache.prefix !== prefix
+    ) {
+      looksCache = { compiled, layout, prefix, looks: netLooks(compiled, layout, prefix) };
     }
     return looksCache.looks;
   }
 
+  /** The copy of the chip we are inside, on the running board (`p5/`), if any. */
+  const inside = $derived.by(() => {
+    const top = doc.scope[doc.scope.length - 1];
+    return top ? { prefix: top.instance ? top.instance + '/' : null } : null;
+  });
+
+  /** Live views by the ids on this level (inside a chip, the machine calls them `p5/p2`). */
+  const shownViews = $derived.by((): Readonly<Record<string, PartView>> => {
+    if (!inside) return views;
+    const prefix = inside.prefix;
+    if (!prefix) return {};
+    const out: Record<string, PartView> = {};
+    for (const [id, v] of Object.entries(views))
+      if (id.startsWith(prefix) && !id.includes('/', prefix.length)) out[id.slice(prefix.length)] = v;
+    return out;
+  });
+
+  // A design with no copy on the board has no live levels to show.
+  const shownLevels = $derived(inside && !inside.prefix ? undefined : levels);
+
   const badges = $derived.by(() => {
     const map = new Map<string, 'error' | 'warning'>();
+    // Problems name parts on the board itself.
+    if (inside) return map;
     for (const d of problems ?? doc.diagnostics) {
       if (d.severity === 'info') continue;
       for (const id of d.parts ?? []) {
@@ -66,8 +112,6 @@
     }
     return map;
   });
-
-  const chipColors = $derived(new Map(doc.board.chips.map((c) => [c.id, c.color])));
 
   function invalidate(): void {
     if (!raf && typeof requestAnimationFrame !== 'undefined') raf = requestAnimationFrame(frame);
@@ -87,12 +131,11 @@
       selection: doc.selection,
       looks: looks(),
       badges,
-      views,
-      levels,
+      views: shownViews,
+      levels: shownLevels,
       overlay: moving?.length ? { ...ctl.overlay, packets: moving } : ctl.overlay,
       time: now,
-      minimap: settings.data.minimap && doc.board.parts.length > 0,
-      chipColors,
+      minimap: settings.data.minimap && doc.target.parts.length > 0,
     });
     const flash = ctl.overlay.flash;
     if ((flash && flash.until > now) || animator.active) invalidate();
@@ -117,8 +160,9 @@
     void doc.version;
     void doc.selection;
     void doc.compiled;
+    void doc.scope;
     void badges;
-    void views;
+    void shownViews;
     void settings.data.minimap;
     void settings.data.theme;
     void settings.data.wireStyle;
@@ -131,7 +175,8 @@
     void frameNo;
     const events = takeEvents?.() ?? [];
     untrack(() => {
-      if (events.length && packets && doc.compiled)
+      // Packets travel between parts on the board itself.
+      if (events.length && packets && doc.compiled && !doc.scope.length)
         // Packets hurry when lots of traffic arrives at once.
         animator.push(events, doc.layout, doc.compiled, performance.now(), running && events.length > 3);
     });
@@ -140,6 +185,41 @@
 
   $effect(() => {
     if (!packets) animator.clear();
+  });
+
+  // Each level (the board, each chip we went into) keeps its own view.
+  const cameras = new Map<string, { x: number; y: number; zoom: number }>();
+  let level = '';
+  let diving = $state<'in' | 'out' | null>(null);
+  let diveTimer: ReturnType<typeof setTimeout> | undefined;
+  let loadsSeen = -1;
+  $effect(() => {
+    const key = doc.scope.map((s) => s.chip).join('>');
+    const loads = doc.loads;
+    untrack(() => {
+      if (loads !== loadsSeen) {
+        // Another board: forget the old views (the board gets fitted below).
+        loadsSeen = loads;
+        cameras.clear();
+        level = key;
+        return;
+      }
+      if (key === level) return;
+      const deeper = key.length > level.length;
+      cameras.set(level, { x: ctl.camera.x, y: ctl.camera.y, zoom: ctl.camera.zoom });
+      level = key;
+      animator.clear();
+      const saved = cameras.get(key);
+      if (saved) Object.assign(ctl.camera, saved);
+      else if (ctl.width > 0) ctl.fit();
+      else ctl.pendingFit = true;
+      if (!settings.reducedMotion) {
+        diving = deeper ? 'in' : 'out';
+        clearTimeout(diveTimer);
+        diveTimer = setTimeout(() => (diving = null), 260);
+      }
+      invalidate();
+    });
   });
 
   // A board was loaded while the canvas is already visible: fit it.
@@ -193,14 +273,14 @@
     if (!n) return 'Nothing selected.';
     const id = doc.selectedPart;
     if (id) {
-      const part = doc.board.parts.find((p) => p.id === id);
+      const part = doc.target.parts.find((p) => p.id === id);
       return part ? `Selected ${part.label || part.type}.` : '';
     }
     return `${n} items selected.`;
   });
 </script>
 
-<div class="board" bind:this={wrap}>
+<div class="board" class:dive-in={diving === 'in'} class:dive-out={diving === 'out'} bind:this={wrap}>
   <!-- A keyboard-driven drawing surface: "application" tells screen readers to pass keys through. -->
   <!-- svelte-ignore a11y_no_interactive_element_to_noninteractive_role -->
   <canvas
@@ -223,7 +303,12 @@
       {ctl.tip.text}
     </div>
   {/if}
-  {#if doc.board.parts.length === 0 && !ctl.placing}
+  {#if doc.target.parts.length === 0 && !ctl.placing && doc.scope.length}
+    <div class="empty" aria-hidden="true">
+      <p class="big">An empty chip</p>
+      <p>Build its insides here: drag in gates, and <b>Chip pins</b> for its inputs and outputs.</p>
+    </div>
+  {:else if doc.target.parts.length === 0 && !ctl.placing}
     <div class="empty" aria-hidden="true">
       <p class="big">An empty board</p>
       <p>
@@ -242,6 +327,25 @@
     height: 100%;
     overflow: hidden;
     background: var(--ui-board);
+  }
+  /* Going into a chip zooms in; coming out zooms out. */
+  .dive-in canvas {
+    animation: dive-in 0.26s steps(5) both;
+  }
+  .dive-out canvas {
+    animation: dive-out 0.26s steps(5) both;
+  }
+  @keyframes dive-in {
+    from {
+      transform: scale(0.55);
+      opacity: 0.15;
+    }
+  }
+  @keyframes dive-out {
+    from {
+      transform: scale(1.6);
+      opacity: 0.15;
+    }
   }
   canvas {
     display: block;

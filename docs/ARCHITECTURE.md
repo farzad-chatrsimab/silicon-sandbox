@@ -35,8 +35,8 @@ The engine never touches the DOM, so the same code runs in the worker, in unit t
 | `src/engine/session/`                      | The runner that drives a machine in real time, its Web Worker and the typed protocol between them            |
 | `src/engine/views.ts`                      | Plain-data views of each part, sent to the UI every frame                                                    |
 | `src/ui/board/`                            | The board canvas: geometry, routing, camera, pixel-art sprites, renderer and the pointer/keyboard controller |
-| `src/ui/state/`                            | The edited board (`doc`), undoable commands, edits, saving, share links                                      |
-| `src/ui/sandbox/`                          | The sandbox screen: canvas, parts drawer, inspector, top bar, dialogs                                        |
+| `src/ui/state/`                            | The edited board (`doc`), undoable commands, edits, custom chips, My chips, zoom levels, saving, sharing     |
+| `src/ui/sandbox/`                          | The sandbox screen: canvas, parts drawer, inspector, top bar, dialogs, CPU / ALU / memory close-ups          |
 | `src/ui/`                                  | Other screens: boot screen, start menu, settings                                                             |
 | `src/boards/`, `src/programs/`             | Prebuilt boards and the example assembly programs they run                                                   |
 | `src/styles/`, `src/assets/`, `src/audio/` | Palette, pixel font and icons, chiptune sound effects                                                        |
@@ -193,6 +193,38 @@ Boards are autosaved to IndexedDB a second after each change. Share links pack t
 board into the URL hash with lz-string; anything coming from a link, a file or storage goes
 through `normalizeBoard` before it is used.
 
+## Zoom levels and custom chips
+
+A custom chip's design (`ChipDef`) lives once in `board.chips`; every chip on the board is
+a part of type `chip` pointing at it. The compiler flattens chips away: a part `p2` inside
+chip `p5` becomes `p5/p2`, each pin links the outside port `p5:A` to the inside `pin` part,
+and from then on the simulator only sees gates and wires. Nothing in the engine knows a
+chip was ever there, which is why chips cost nothing at run time and behave exactly like
+their insides.
+
+Going inside a chip is a **scope** in `doc` (`src/ui/state/doc.svelte.ts`). `doc.scope` is
+the path of chips we are in; `doc.target` is the design's insides dressed up as a board,
+sharing the design's own arrays, so every editing tool, command and the canvas work there
+unchanged while `doc.board` stays the whole board that runs, saves and shares. Each level
+has its own undo history. Leaving a chip turns its Chip pin parts into the design's pins
+(`syncPins`), removes wires above that went to pins that are gone, and records the whole
+visit as one `SetChipDef` step on the level above. Live values inside come from the copy
+of the chip we went in through: `doc.flatId('p2')` is `p5/p2`, and the canvas maps views
+and wire levels through that prefix.
+
+`src/ui/state/chips.ts` holds the pure chip operations: planning pins from the wires that
+cross the edge of a selection, packaging (one undoable command), unpacking, restyling a
+design, and finding the designs a design needs. `src/ui/state/library.svelte.ts` is
+**My chips**, saved in IndexedDB beside the boards, always with every nested design.
+
+`src/ui/state/zoom.svelte.ts` stacks close-ups (**lenses**) on top of the chip scopes: the
+CPU's datapath (`CpuInside.svelte`, lit by the signals of its last micro-step), the ALU as
+gates (`AluInside.svelte`, traced bit by bit by `aluGates.ts`, which tests check against
+the engine's `alu()` for every operation), and memory as a grid (`MemoryInside.svelte`).
+They read the same live views as everything else, so they work while running, stepping
+and rewinding. The slowest speed and the `change` step (go to the next event in the queue)
+make the event-driven logic simulator's gate delays visible.
+
 ## Diagnostics
 
 Every problem the compiler or the running machine finds is a `Diagnostic`: a code, a
@@ -206,9 +238,11 @@ a fault that fires a million times a second costs almost nothing.
   instruction through real programs, logic parts, the compiler and the machine
   (determinism, rewind, hot swap, power failures, bus faults, storage, caches). The editor's
   pure parts are tested too: commands and undo, geometry and routing, wire branching, copy
-  and paste, share links and the prebuilt computer. The runner is tested through
-  `SyncHost` with a fake clock: real-time pacing, speeds, stepping, rewind, live property
-  changes and hot swap. Bus packets are tested from real traffic to the paths they take.
+  and paste, share links and the prebuilt computer. Custom chips are tested end to end:
+  packaged circuits keep their truth tables through share links, undo, unpacking, nesting,
+  restyling and editing inside a scope, and My chips round-trips through storage. The runner is tested through
+  `SyncHost` with a fake clock: real-time pacing, speeds, stepping (down to single gate
+  delays), rewind, live property changes, register edits and hot swap. Bus packets are tested from real traffic to the paths they take.
 - **End-to-end tests** (Playwright) click through the app in a real browser.
 - `npm run lint`, `npm run check` (svelte-check and `tsc`) and `npm run build` run in CI on
   every push.

@@ -35,7 +35,8 @@ in one. Drop parts onto a motherboard, wire them up, flip the power switch and w
 - **A real (tiny) CPU:** an original 8-bit educational processor with visible, editable microcode.
 - **Assembler and editor** with syntax highlighting, inline errors and a machine-code view.
 - **Tinkering tools:** probes, logic analyzer, breakpoints, rewind, fault injection, Microcode Lab.
-- **Custom chips:** package a group of parts into your own chip, give it a pixel icon and reuse it.
+- **Custom chips:** package a group of parts into your own chip, give it a pixel icon and reuse it on any board
+  ([how](docs/CUSTOM_CHIPS.md)).
 - **Share builds** as a link and remix other people's.
 - **Optional learning layers:** Field Guide, starter scenarios, challenges, live narration, discoveries.
 - **Chiptune sound effects, a CRT mode and palette themes.**
@@ -113,7 +114,7 @@ Default memory map: ROM `00–7F`, RAM `80–EF`, memory-mapped devices `F0–FF
 - [x] Phase 2: engine core (compiler, CPU, microcode, buses, assembler)
 - [x] Phase 3: canvas sandbox (drawer, wiring, inspector, undo/redo, save/share)
 - [x] Phase 4: running and visualising (worker, stepping, packets, rewind)
-- [ ] Phase 5: zoom levels, logic gates, custom chips
+- [x] Phase 5: zoom levels, logic gates, custom chips
 - [ ] Phase 6: tinkering tools, Microcode Lab, code editor, example programs
 - [ ] Phase 7: Field Guide, scenarios, challenges, narration, discoveries
 - [ ] Phase 8: sound, CRT, accessibility, mobile, polish

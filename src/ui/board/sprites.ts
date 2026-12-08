@@ -638,13 +638,41 @@ const BLOCK_TITLES: Record<string, string> = {
 };
 for (const [type, title] of Object.entries(BLOCK_TITLES)) FACES[type] = (f) => blockFace(f, title);
 
+/** True when an 8×8 chip icon has at least one pixel set. */
+export function hasIcon(icon: readonly string[] | undefined): boolean {
+  return !!icon?.some((row) => /[0-9a-f]/i.test(row));
+}
+
+/** Paint an 8×8 chip icon: one hex digit (a palette colour) or '.' (clear) per pixel. */
+export function paintIcon(p: Painter, icon: readonly string[], x: number, y: number): void {
+  for (let r = 0; r < 8; r++) {
+    const row = icon[r] ?? '';
+    for (let c = 0; c < 8; c++) {
+      const v = parseInt(row[c] ?? '.', 16);
+      if (!Number.isNaN(v)) p.rect(x + c, y + r, 1, 1, v);
+    }
+  }
+}
+
+/** A custom chip: its design's colour stripe, its pixel icon and its name. */
 function customChipFace(f: Face): void {
   const { p, x, y, W, H, pl } = f;
-  const chip = f.pl.def;
-  const accent = typeof pl.props.color === 'number' ? pl.props.color : MAGENTA;
-  chipBody(f, accent, false);
-  p.textCentered((pl.part.label || chip?.name || 'CHIP').toUpperCase(), x + W / 2, y + 6, BONE, W - 12);
-  void H;
+  const chip = pl.def?.chip;
+  chipBody(f, chip?.color ?? MAGENTA, false);
+  const name = (pl.part.label || chip?.name || 'CHIP').toUpperCase();
+  const icon = chip?.icon ?? [];
+  if (!hasIcon(icon)) {
+    p.textCentered(name, x + W / 2, y + Math.max(6, Math.round(H / 2) - 2), BONE, W - 12);
+  } else if (H >= 24) {
+    // Icon on top, name underneath.
+    const top = y + Math.max(5, Math.round(H / 2) - 9);
+    p.rect(x + Math.round(W / 2) - 5, top - 1, 10, 10, VOID);
+    paintIcon(p, icon, x + Math.round(W / 2) - 4, top);
+    p.textCentered(name, x + W / 2, top + 11, BONE, W - 12);
+  } else {
+    paintIcon(p, icon, x + 8, y + 5);
+    p.textCentered(name, x + W / 2 + 6, y + 7, BONE, W - 24);
+  }
 }
 FACES.chip = customChipFace;
 
@@ -660,13 +688,20 @@ function lookKey(pl: PartLayout): string {
     if (k === 'data' || k === 'source' || k === 'microcode') continue;
     props[k] = v;
   }
-  return `${pl.part.type}|${pl.part.label ?? ''}|${JSON.stringify(props)}|${pl.rect.w}x${pl.rect.h}`;
+  let key = `${pl.part.type}|${pl.part.label ?? ''}|${JSON.stringify(props)}|${pl.rect.w}x${pl.rect.h}`;
+  // A custom chip looks like its design: colour, icon, name and pins.
+  const chip = pl.def?.chip;
+  if (chip) {
+    const pins = pl.ports.map((q) => `${q.def.label ?? q.def.id}@${q.def.side}${q.def.pos}${q.def.kind}`);
+    key += `|${chip.color}|${chip.icon.join('/')}|${chip.name}|${pins.join(',')}`;
+  }
+  return key;
 }
 
 /** The cached sprite for a part (null for junctions, which the renderer draws itself). */
-export function partSprite(pl: PartLayout, detail: boolean, chipColor?: number): Sprite | null {
+export function partSprite(pl: PartLayout, detail: boolean): Sprite | null {
   if (pl.part.type === 'junction') return null;
-  const key = `${lookKey(pl)}|${detail ? 1 : 0}|${chipColor ?? ''}`;
+  const key = `${lookKey(pl)}|${detail ? 1 : 0}`;
   const hit = cache.get(key);
   if (hit) return hit;
   if (cache.size > 600) cache.clear();
@@ -678,8 +713,6 @@ export function partSprite(pl: PartLayout, detail: boolean, chipColor?: number):
   drawPins(p, ports, W, H);
   const name = pl.part.label || pl.def?.name || pl.part.type;
   const face: Face = { p, x: MARGIN, y: MARGIN, W, H, pl, detail, name };
-  const props = chipColor === undefined ? pl.props : { ...pl.props, color: chipColor };
-  face.pl = { ...pl, props };
   const draw = FACES[pl.part.type];
   if (draw) draw(face);
   else chipBody(face, CATEGORY_COLOR[pl.def?.category ?? 'tools']);

@@ -108,7 +108,12 @@ export class Runner {
         this.running = false;
         this.leaveRewind();
         this.snapshot(true);
-        const r = cmd.unit === 'micro' ? m.microStep(cmd.cpu) : m.step(cmd.cpu);
+        const r =
+          cmd.unit === 'micro'
+            ? m.microStep(cmd.cpu)
+            : cmd.unit === 'change'
+              ? m.stepChange()
+              : m.step(cmd.cpu);
         this.afterRun(r.reason, r.hit);
         this.snapshot(true);
         this.saveStorage();
@@ -176,6 +181,10 @@ export class Runner {
         return;
       case 'poke':
         m?.poke(cmd.id, cmd.offset, cmd.value);
+        this.frame(false);
+        return;
+      case 'setRegister':
+        m?.setRegister(cmd.cpu, cmd.reg, cmd.value);
         this.frame(false);
         return;
       case 'fault':

@@ -41,3 +41,20 @@ export function fmtHz(hz: number): string {
 function trim(n: number): string {
   return Number.isInteger(n) ? String(n) : n.toFixed(n < 10 ? 2 : 1).replace(/\.?0+$/, '');
 }
+
+/**
+ * Read a byte someone typed: `0x2A`, `$2A`, `0b101010`, `%101010`, or plain digits in
+ * the current number format (falling back to decimal). Null if it isn't 0–255.
+ */
+export function parseByte(text: string, format: NumberFormat): number | null {
+  const t = text.trim().replace(/[\s_]/g, '').toLowerCase();
+  let m: RegExpMatchArray | null;
+  let v: number;
+  if ((m = t.match(/^(?:0x|\$|#)([0-9a-f]{1,2})$/))) v = parseInt(m[1]!, 16);
+  else if ((m = t.match(/^(?:0b|%)([01]{1,8})$/))) v = parseInt(m[1]!, 2);
+  else if (format === 'hex' && /^[0-9a-f]{1,2}$/.test(t)) v = parseInt(t, 16);
+  else if (format === 'bin' && /^[01]{1,8}$/.test(t)) v = parseInt(t, 2);
+  else if (/^\d{1,3}$/.test(t)) v = parseInt(t, 10);
+  else return null;
+  return v >= 0 && v <= 255 ? v : null;
+}

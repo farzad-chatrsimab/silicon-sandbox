@@ -10,6 +10,17 @@
     <div class="toast {t.kind}">
       <Icon name={ICON[t.kind]} size={16} />
       <span>{t.text}</span>
+      {#if t.action}
+        <button
+          class="act"
+          onclick={() => {
+            t.action?.run();
+            toasts.dismiss(t.id);
+          }}
+        >
+          {t.action.label}
+        </button>
+      {/if}
       <button class="x" aria-label="Dismiss" onclick={() => toasts.dismiss(t.id)}>
         <Icon name="close" size={16} />
       </button>
@@ -52,6 +63,11 @@
   }
   .toast.error {
     border-color: var(--ui-danger);
+  }
+  .act {
+    margin-left: auto;
+    padding: 2px 8px;
+    font-size: 16px;
   }
   .x {
     background: none;

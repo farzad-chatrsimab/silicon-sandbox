@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { sfx } from '../../audio/sfx';
   import { prebuiltComputer } from '../../boards/prebuilt';
   import { clockHz, emptyBoard, KEY_CODES } from '../../engine';
@@ -14,12 +14,18 @@
   import { decodeBoard } from '../state/share';
   import { sim } from '../state/sim.svelte';
   import { toast } from '../state/toast.svelte';
+  import { zoom } from '../state/zoom.svelte';
+  import AluInside from './AluInside.svelte';
   import BoardCanvas from './BoardCanvas.svelte';
   import BoardsDialog from './BoardsDialog.svelte';
   import Caption from './Caption.svelte';
+  import ChipDialog, { type ChipRequest } from './ChipDialog.svelte';
+  import CpuInside from './CpuInside.svelte';
   import Drawer from './Drawer.svelte';
   import Inspector from './Inspector.svelte';
+  import MemoryInside from './MemoryInside.svelte';
   import RunBar from './RunBar.svelte';
+  import ScopeBar from './ScopeBar.svelte';
   import Topbar from './Topbar.svelte';
 
   const NARROW = 900;
@@ -29,10 +35,13 @@
   let drawerOpen = $state(!narrow());
   let inspectorOpen = $state(!narrow());
   let dialog = $state<'boards' | 'share' | null>(null);
+  let chipRequest = $state<ChipRequest | null>(null);
   let remix = $state<string | null>(null);
 
   const ctl = new BoardController({
-    inspect: () => {
+    // Double-click: go inside chips, CPUs and memories; anything else opens its settings.
+    inspect: (id) => {
+      if (dive(id)) return;
       inspectorOpen = true;
       focusToken++;
     },
@@ -41,6 +50,40 @@
       focusToken++;
     },
     interact: (pl, at, down) => operate(pl, at, down),
+    back: () => goBack(),
+  });
+
+  // ------------------------------------------------------------ zoom levels
+
+  function dive(id: string): boolean {
+    if (!zoom.canDive(id)) return false;
+    ctl.cancel();
+    if (!zoom.dive(id)) return false;
+    sfx.play('discovery');
+    return true;
+  }
+
+  function goBack(): boolean {
+    if (!zoom.back()) return false;
+    sfx.play('undo');
+    return true;
+  }
+
+  /** Make a chip from the selected parts (Ctrl+G). */
+  function makeChip(): void {
+    const parts = [...doc.selection.parts];
+    if (!parts.length) {
+      toast('Select the parts to put inside the chip first (drag a box around them).', 'info');
+      return;
+    }
+    ctl.cancel();
+    chipRequest = { kind: 'make', parts };
+  }
+
+  // A different board: close-ups of the old one make no sense.
+  $effect(() => {
+    void doc.loads;
+    untrack(() => zoom.reset());
   });
 
   // ------------------------------------------------------------ using the machine
@@ -53,6 +96,8 @@
   function operate(pl: PartLayout, at: Pt, down: boolean): boolean {
     const part = pl.part;
     const props = part.props;
+    // Inside a chip, the machine knows the part as `chip/part` (or not at all).
+    const id = doc.flatId(part.id);
     switch (part.type) {
       case 'toggle':
         if (down) {
@@ -71,16 +116,18 @@
         return true;
       }
       case 'button':
-        sim.button(part.id, down);
+        if (!id) return false;
+        sim.button(id, down);
         if (down) sfx.play('click');
         return true;
       case 'clock':
         // A clock that ticks by itself is just a part; a manual one is a button.
-        if (clockHz({ ...pl.def?.defaults, ...props }) > 0) return false;
-        if (down) sim.pulse(part.id);
+        if (!id || clockHz({ ...pl.def?.defaults, ...props }) > 0) return false;
+        if (down) sim.pulse(id);
         return true;
       case 'keyboard':
-        if (down) startTyping(part.id);
+        if (!id) return false;
+        if (down) startTyping(id);
         return true;
       default:
         return false;
@@ -136,8 +183,11 @@
 
   const typingName = $derived.by(() => {
     const id = sim.typingInto;
-    const part = id ? doc.board.parts.find((p) => p.id === id) : undefined;
-    return part ? part.label || 'Keyboard' : null;
+    if (!id) return null;
+    // Keyboards inside chips are named `chip/part`: look them up in the compiled board.
+    const part = doc.compiled?.parts.find((p) => p.id === id);
+    if (!part) return null;
+    return part.name.split(' › ').pop() || 'Keyboard';
   });
 
   // The keyboard part was deleted while typing into it.
@@ -275,7 +325,7 @@
   }
 
   function onKey(e: KeyboardEvent): void {
-    if (dialog) return;
+    if (dialog || chipRequest) return;
     const target = e.target as HTMLElement;
     const typing = !!target.closest?.('input, textarea, select, [contenteditable="true"]');
     const mod = e.ctrlKey || e.metaKey;
@@ -298,7 +348,18 @@
       void quickSave();
       return;
     }
+    if (mod && !e.altKey && e.key.toLowerCase() === 'g' && !typing) {
+      e.preventDefault();
+      makeChip();
+      return;
+    }
     if (typing) return;
+    // In a close-up (CPU, ALU, memory) Esc goes back out to the board.
+    if (e.key === 'Escape' && zoom.lens && !ctl.placing && !ctl.wiring) {
+      e.preventDefault();
+      goBack();
+      return;
+    }
     // The run keys work wherever you are (except in a drop-down, where letters pick options).
     if (!mod && !e.altKey && !e.repeat && target.tagName !== 'SELECT' && runKey(e.key.toLowerCase())) {
       e.preventDefault();
@@ -312,10 +373,13 @@
     if (ctl.keyDown(e)) e.preventDefault();
   }
 
-  /** R run/pause · S step · M micro-step · B step back. */
+  /** R run/pause · S step · M micro-step · G gate step (next change) · B step back. */
   function runKey(k: string): boolean {
     if (!doc.board.parts.length) return false;
     switch (k) {
+      case 'g':
+        sim.step('change');
+        return true;
       case 'r':
         sim.toggle();
         return true;
@@ -385,6 +449,7 @@
     {/if}
     <div class="center">
       <RunBar />
+      {#if zoom.depth > 0}<ScopeBar />{/if}
       <div class="stage">
         <BoardCanvas
           controller={ctl}
@@ -415,6 +480,20 @@
             </button>
           </div>
         {/if}
+        {#if zoom.lens}
+          {@const lens = zoom.lens}
+          <div class="closeup" aria-label="Close-up of {lens.name}">
+            {#key lens.kind + lens.local}
+              {#if lens.kind === 'cpu'}
+                <CpuInside {lens} />
+              {:else if lens.kind === 'alu'}
+                <AluInside {lens} />
+              {:else}
+                <MemoryInside {lens} />
+              {/if}
+            {/key}
+          </div>
+        {/if}
         <Caption />
         <input
           class="type-sink"
@@ -433,7 +512,14 @@
       </div>
     </div>
     {#if inspectorOpen}
-      <div class="side right"><Inspector controller={ctl} {focusToken} ontype={startTyping} /></div>
+      <div class="side right">
+        <Inspector
+          controller={ctl}
+          {focusToken}
+          ontype={startTyping}
+          onchip={(request) => (ctl.cancel(), (chipRequest = request))}
+        />
+      </div>
     {/if}
   </div>
 
@@ -442,7 +528,9 @@
       {ctl.status ||
         (sim.running
           ? 'Running. Click switches and buttons to use them. Press R to pause.'
-          : 'Press R to run the machine, S to step. Drag from a pin to draw a wire.')}
+          : zoom.depth
+            ? 'Esc goes back out. Double-click a chip, CPU or memory to go deeper.'
+            : 'Press R to run, S to step. Double-click a chip, CPU or memory to look inside.')}
     </span>
     <span class="muted">
       {selectionCount ? `${selectionCount} selected · ` : ''}{doc.board.parts.length} parts
@@ -452,6 +540,7 @@
     </span>
   </footer>
 
+  <ChipDialog request={chipRequest} onclose={() => (chipRequest = null)} />
   <BoardsDialog
     open={dialog}
     onclose={() => (dialog = null)}
@@ -516,6 +605,21 @@
   }
   .banner.typing {
     border-color: var(--ui-accent);
+  }
+  .closeup {
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    animation: zoom-in 0.22s steps(4) both;
+  }
+  @keyframes zoom-in {
+    from {
+      transform: scale(0.6);
+      opacity: 0.2;
+    }
+  }
+  :global(.reduce-motion) .closeup {
+    animation: none;
   }
   .type-sink {
     position: absolute;

@@ -26,6 +26,8 @@ export interface PartDef {
   registers?: string[];
   size(props: Props): { w: number; h: number };
   ports(props: Props): PortDef[];
+  /** For a custom chip: its design (name, colour, icon, pins). */
+  chip?: ChipDef;
 }
 
 // ------------------------------------------------------------------ shared fields
@@ -1267,6 +1269,7 @@ export function chipPartDef(def: ChipDef): PartDef {
     guide: 'custom-chips',
     defaults: { def: def.id },
     fields: [],
+    chip: def,
     size: () => ({ w: def.w, h: def.h }),
     ports: () =>
       def.pins.map((p) => ({

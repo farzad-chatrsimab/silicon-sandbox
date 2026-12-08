@@ -4,7 +4,7 @@
  * the two stacks and merges bursts (typing in a field, nudging with the arrow keys) into
  * one undo step.
  */
-import type { Board, NoteInstance, PartInstance, Props, WireInstance } from '../../engine';
+import type { Board, ChipDef, NoteInstance, PartInstance, Props, WireInstance } from '../../engine';
 
 export interface Command {
   readonly label: string;
@@ -300,6 +300,48 @@ export class RenameBoard implements Command {
   }
 }
 
+const cloneChip = (c: ChipDef): ChipDef => JSON.parse(JSON.stringify(c)) as ChipDef;
+
+/** Add custom chip designs the board doesn't have yet (packaging, placing from the library). */
+export class AddChipDefs implements Command {
+  private added: string[] = [];
+  constructor(
+    readonly label: string,
+    readonly defs: ChipDef[],
+  ) {}
+  apply(b: Board): void {
+    this.added = [];
+    for (const d of this.defs) {
+      if (b.chips.some((c) => c.id === d.id)) continue;
+      b.chips.push(cloneChip(d));
+      this.added.push(d.id);
+    }
+  }
+  revert(b: Board): void {
+    removeById(b.chips, new Set(this.added));
+  }
+}
+
+/** Replace a chip design with another version of it (leaving the inside of a chip after editing it). */
+export class SetChipDef implements Command {
+  constructor(
+    readonly label: string,
+    readonly before: ChipDef,
+    readonly after: ChipDef,
+  ) {}
+  private put(b: Board, def: ChipDef): void {
+    const i = b.chips.findIndex((c) => c.id === def.id);
+    if (i >= 0) b.chips[i] = cloneChip(def);
+    else b.chips.push(cloneChip(def));
+  }
+  apply(b: Board): void {
+    this.put(b, this.after);
+  }
+  revert(b: Board): void {
+    this.put(b, this.before);
+  }
+}
+
 /** Several commands as one undo step. */
 export class Batch implements Command {
   constructor(
@@ -338,6 +380,14 @@ export class History {
     this.done.push(cmd);
     if (this.done.length > this.limit) this.done.shift();
     this.lastAt = now;
+  }
+
+  /** Record a command that has already been applied (it can be undone like any other). */
+  record(cmd: Command): void {
+    this.undone = [];
+    this.done.push(cmd);
+    if (this.done.length > this.limit) this.done.shift();
+    this.seal();
   }
 
   /** Stop the next command from merging into the last one (e.g. after a pointer-up). */

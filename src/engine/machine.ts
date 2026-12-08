@@ -500,6 +500,22 @@ export class Machine implements Ctx {
     return { reason, events: this.sim.events - startEvents, advanced: this.sim.now - start, hit };
   }
 
+  /**
+   * Advance to the next moment anything happens: a gate's output settling one gate delay
+   * later, a clock edge, a slow device finishing. With nothing scheduled, manual clocks
+   * get a pulse. This is the finest step there is.
+   */
+  stepChange(maxTicks = 60 * TICKS_PER_SECOND): RunResult {
+    let next = this.sim.queue.peekTime();
+    if (next === Infinity || next > this.sim.now + maxTicks) {
+      if (!this.pulseManual()) return { reason: 'idle', events: 0, advanced: 0 };
+      next = this.sim.queue.peekTime();
+      if (next === Infinity) return { reason: 'idle', events: 0, advanced: 0 };
+    }
+    const r = this.runFor(Math.max(0, next - this.sim.now));
+    return r.reason === 'time' ? { ...r, reason: 'step' } : r;
+  }
+
   /** Run for a number of (simulated) seconds. */
   runSeconds(seconds: number, maxEvents?: number): RunResult {
     return this.runFor(Math.round(seconds * TICKS_PER_SECOND), maxEvents);

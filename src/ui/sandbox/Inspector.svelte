@@ -22,9 +22,13 @@
     SetWire,
     UpdateNote,
   } from '../state/commands';
+  import { countInstances, unpackChip } from '../state/chips';
   import { doc, selectionSize } from '../state/doc.svelte';
+  import { library } from '../state/library.svelte';
   import { sim } from '../state/sim.svelte';
   import { toast } from '../state/toast.svelte';
+  import { zoom } from '../state/zoom.svelte';
+  import type { ChipRequest } from './ChipDialog.svelte';
   import { explain } from './explain';
   import LivePanel from './LivePanel.svelte';
   import { partPreview } from './preview';
@@ -35,8 +39,10 @@
     focusToken?: number;
     /** Start typing into a keyboard part. */
     ontype?: (id: string) => void;
+    /** Open the chip dialog (make a chip from parts, or edit a design). */
+    onchip?: (request: ChipRequest) => void;
   }
-  let { controller: ctl, focusToken = 0, ontype }: Props = $props();
+  let { controller: ctl, focusToken = 0, ontype, onchip }: Props = $props();
 
   let root: HTMLElement;
   let showExplain = $state(false);
@@ -46,9 +52,9 @@
   const part = $derived.by(() => {
     void doc.version;
     const id = doc.selectedPart;
-    const p = id ? doc.board.parts.find((q) => q.id === id) : undefined;
+    const p = id ? doc.target.parts.find((q) => q.id === id) : undefined;
     if (!p) return null;
-    const def = defOf(p, doc.board.chips);
+    const def = defOf(p, doc.target.chips);
     const props: PartProps = { ...(def?.defaults ?? {}), ...p.props };
     return { id: p.id, type: p.type, label: p.label ?? '', raw: { ...p.props }, props, def };
   });
@@ -58,7 +64,7 @@
     const s = doc.selection;
     if (s.wires.size !== 1 || s.parts.size || s.notes.size) return null;
     const id = [...s.wires][0]!;
-    const w = doc.board.wires.find((q) => q.id === id);
+    const w = doc.target.wires.find((q) => q.id === id);
     return w ? { ...w, path: w.path?.map(([x, y]) => [x, y] as [number, number]) } : null;
   });
 
@@ -67,7 +73,7 @@
     const s = doc.selection;
     if (s.notes.size !== 1 || s.parts.size || s.wires.size) return null;
     const id = [...s.notes][0]!;
-    const n = doc.board.notes.find((q) => q.id === id);
+    const n = doc.target.notes.find((q) => q.id === id);
     return n ? { ...n } : null;
   });
 
@@ -101,7 +107,7 @@
   // ------------------------------------------------------------ part edits
 
   function setProp(field: PropField, value: PropValue): void {
-    const p = doc.board.parts.find((q) => q.id === part?.id);
+    const p = doc.target.parts.find((q) => q.id === part?.id);
     if (!p) return;
     const before = p.props;
     const current = before[field.key] ?? part?.def?.defaults[field.key];
@@ -109,15 +115,15 @@
     const after = { ...before, [field.key]: value };
     const cmd = new SetProps(p.id, before, after, `Change ${field.label.toLowerCase()}`);
     if (field.structural) {
-      const def = defOf({ type: p.type, props: after }, doc.board.chips);
+      const def = defOf({ type: p.type, props: after }, doc.target.chips);
       const keep = new Set((def?.ports({ ...def.defaults, ...after }) ?? []).map((q) => q.id));
-      const orphans = doc.board.wires
+      const orphans = doc.target.wires
         .filter(
           (w) => (w.a.part === p.id && !keep.has(w.a.port)) || (w.b.part === p.id && !keep.has(w.b.port)),
         )
         .map((w) => w.id);
       if (orphans.length) {
-        doc.run(new Batch(cmd.label, [cmd, new RemoveItems('Remove wires', doc.board, { wires: orphans })]));
+        doc.run(new Batch(cmd.label, [cmd, new RemoveItems('Remove wires', doc.target, { wires: orphans })]));
         doc.seal();
         toast(
           `Removed ${orphans.length} wire${orphans.length > 1 ? 's' : ''} from pins that no longer exist.`,
@@ -159,7 +165,7 @@
 
   function setLabel(text: string): void {
     if (!part) return;
-    const before = doc.board.parts.find((q) => q.id === part.id)?.label;
+    const before = doc.target.parts.find((q) => q.id === part.id)?.label;
     const after = text.trim() ? text : undefined;
     if (before === after) return;
     doc.run(new SetLabel(part.id, before, after));
@@ -210,10 +216,10 @@
   };
 
   function endName(end: { part: string; port: string }): string {
-    const p = doc.board.parts.find((q) => q.id === end.part);
+    const p = doc.target.parts.find((q) => q.id === end.part);
     if (!p) return '?';
     if (p.type === 'junction') return 'a junction';
-    const def = defOf(p, doc.board.chips);
+    const def = defOf(p, doc.target.chips);
     const port = def?.ports({ ...def.defaults, ...p.props }).find((q) => q.id === end.port);
     return `${p.label || def?.name || p.type} · ${port?.label ?? end.port}`;
   }
@@ -248,7 +254,7 @@
 
   function setNoteText(text: string): void {
     if (!selNote) return;
-    const n = doc.board.notes.find((q) => q.id === selNote.id);
+    const n = doc.target.notes.find((q) => q.id === selNote.id);
     if (!n || n.text === text) return;
     doc.run(new UpdateNote(n.id, { text: n.text }, { text }, 'Edit note'));
   }
@@ -258,6 +264,52 @@
     doc.run(new UpdateNote(selNote.id, { color: selNote.color }, { color: c }, 'Note colour'));
     doc.seal();
   }
+
+  // ------------------------------------------------------------ chips
+
+  /** The design of the selected custom chip, or of the chip we are inside. */
+  const chipDef = $derived.by(() => {
+    void doc.version;
+    const id = part?.type === 'chip' ? String(part.props.def ?? '') : null;
+    return id ? (doc.board.chips.find((c) => c.id === id) ?? null) : null;
+  });
+
+  const scopeDef = $derived.by(() => {
+    void doc.version;
+    return doc.chip;
+  });
+
+  const copies = (id: string) => countInstances(doc.board, id);
+
+  /** Is this design saved in My chips (and is that copy the same)? */
+  function libraryState(id: string): 'none' | 'same' | 'older' {
+    void library.chips;
+    const def = doc.board.chips.find((c) => c.id === id);
+    if (!library.get(id) || !def) return 'none';
+    return library.same(def) ? 'same' : 'older';
+  }
+
+  async function saveToLibrary(id: string): Promise<void> {
+    const name = doc.board.chips.find((c) => c.id === id)?.name ?? 'chip';
+    await library.save(id, doc.board.chips);
+    toast(`Saved “${name}” to My chips: find it in the parts drawer on any board.`, 'ok');
+  }
+
+  function unpack(): void {
+    if (!part) return;
+    const r = unpackChip(doc.target, part.id);
+    if (!r) return;
+    doc.run(r.cmd);
+    doc.seal();
+    doc.selectIds({ parts: r.parts });
+    toast('Unpacked: its parts are loose on the board again. Undo puts the chip back.', 'info');
+  }
+
+  function dive(): void {
+    if (part && zoom.dive(part.id)) ctl.cancel();
+  }
+
+  const LENS_TYPES = new Set(['cpu', 'ram', 'rom']);
 
   // ------------------------------------------------------------ board
 
@@ -317,7 +369,7 @@
   {#if part}
     <header class="head">
       <span class="pic">
-        <canvas use:partPreview={{ type: part.type, props: part.raw, chips: doc.board.chips, box: 56 }}
+        <canvas use:partPreview={{ type: part.type, props: part.raw, chips: doc.target.chips, box: 56 }}
         ></canvas>
       </span>
       <div class="title">
@@ -328,6 +380,11 @@
     <p class="blurb">{part.def?.blurb ?? ''}</p>
 
     <div class="actions">
+      {#if part.type === 'chip' || LENS_TYPES.has(part.type)}
+        <button class="btn btn-sm btn-primary" onclick={dive} title="Look inside (double-click)">
+          <Icon name="dive" size={16} /> Look inside
+        </button>
+      {/if}
       <button class="btn btn-sm" aria-expanded={showExplain} onclick={() => (showExplain = !showExplain)}>
         <Icon name="bulb" size={16} /> Explain this
       </button>
@@ -366,6 +423,36 @@
           {#if part.def?.maxHz}
             Rated up to {fmtHz(part.def.maxHz)}.{/if}
         </p>
+      </section>
+    {/if}
+
+    {#if chipDef}
+      {@const saved = libraryState(chipDef.id)}
+      <section class="chip-info">
+        <h3>Custom chip</h3>
+        {#if chipDef.description}<p class="small">{chipDef.description}</p>{/if}
+        <p class="small muted">
+          {chipDef.parts.filter((p) => p.type !== 'pin').length} parts inside · {chipDef.pins.length} pins ·
+          {copies(chipDef.id)} on this board{saved === 'same'
+            ? ' · saved in My chips'
+            : saved === 'older'
+              ? ' · My chips has an older version'
+              : ''}
+        </p>
+        <div class="actions">
+          <button class="btn btn-sm" onclick={() => onchip?.({ kind: 'edit', chip: chipDef.id })}>
+            <Icon name="pencil" size={16} /> Edit look & pins
+          </button>
+          {#if saved !== 'same'}
+            <button class="btn btn-sm" onclick={() => void saveToLibrary(chipDef.id)}>
+              <Icon name="save" size={16} />
+              {saved === 'older' ? 'Update My chips' : 'Save to My chips'}
+            </button>
+          {/if}
+          <button class="btn btn-sm" onclick={unpack} title="Put its parts back on the board, loose">
+            <Icon name="unpack" size={16} /> Unpack
+          </button>
+        </div>
       </section>
     {/if}
 
@@ -594,6 +681,15 @@
       </div>
     </header>
     <div class="actions">
+      {#if many.parts.size}
+        <button
+          class="btn btn-sm btn-primary"
+          title="Package the selected parts into a chip of your own (Ctrl+G)"
+          onclick={() => onchip?.({ kind: 'make', parts: [...many.parts] })}
+        >
+          <Icon name="package" size={16} /> Make a chip
+        </button>
+      {/if}
       <button class="btn btn-sm" onclick={() => ctl.copy()}><Icon name="copy" size={16} /> Copy</button>
       <button class="btn btn-sm" onclick={() => ctl.duplicate()}>
         <Icon name="layers" size={16} /> Duplicate
@@ -603,6 +699,61 @@
       </button>
     </div>
     <p class="muted small">Drag any selected part to move them all. Arrow keys nudge (Shift: 4 cells).</p>
+  {:else if scopeDef}
+    {@const saved = libraryState(scopeDef.id)}
+    <header class="head">
+      <span class="pic">
+        <canvas
+          use:partPreview={{ type: 'chip', props: { def: scopeDef.id }, chips: doc.board.chips, box: 56 }}
+        ></canvas>
+      </span>
+      <div class="title">
+        <h2>{scopeDef.name}</h2>
+        <p class="muted">Inside a custom chip</p>
+      </div>
+    </header>
+    {#if scopeDef.description}<p class="blurb">{scopeDef.description}</p>{/if}
+    <div class="actions">
+      <button class="btn btn-sm" onclick={() => zoom.back()} title="Back out (Esc)">
+        <Icon name="back" size={16} /> Back out
+      </button>
+      <button class="btn btn-sm" onclick={() => onchip?.({ kind: 'edit', chip: scopeDef.id })}>
+        <Icon name="pencil" size={16} /> Edit look & pins
+      </button>
+      {#if saved !== 'same'}
+        <button class="btn btn-sm" onclick={() => void saveToLibrary(scopeDef.id)}>
+          <Icon name="save" size={16} />
+          {saved === 'older' ? 'Update My chips' : 'Save to My chips'}
+        </button>
+      {/if}
+    </div>
+    <section>
+      <h3>Pins</h3>
+      {#if scopeDef.pins.length}
+        <ul class="pins">
+          {#each scopeDef.pins as p (p.id)}
+            <li>
+              <span class="kind k-{p.kind}">{p.dir === 'out' ? 'out' : p.dir === 'io' ? 'i/o' : 'in'}</span>
+              <span class="pid mono">{p.label || p.id}</span>
+              <span class="pdoc muted">{p.side}</span>
+            </li>
+          {/each}
+        </ul>
+      {:else}
+        <p class="small muted">No pins yet.</p>
+      {/if}
+      <p class="small muted">
+        Each <b>Chip pin</b> part in here is a pin on the outside. Add, remove or rename them, then back out: the
+        chip updates.
+      </p>
+    </section>
+    <section>
+      <h3>Handy keys</h3>
+      <ul class="keys">
+        <li><kbd>Esc</kbd> back out of the chip</li>
+        <li>Double-click a chip, CPU or memory to look inside</li>
+      </ul>
+    </section>
   {:else}
     <header class="head plain">
       <Icon name="chip" size={24} />
@@ -654,6 +805,8 @@
         <li><kbd>Space</kbd>+drag or middle-drag: pan</li>
         <li><kbd>+</kbd> <kbd>−</kbd> zoom · <kbd>F</kbd> fit · <kbd>N</kbd> note</li>
         <li><kbd>[</kbd> <kbd>]</kbd> visit parts one by one</li>
+        <li>Double-click a chip, CPU or memory to look inside · <kbd>Esc</kbd> back out</li>
+        <li><kbd>Ctrl</kbd>+<kbd>G</kbd> make a chip from the selection</li>
       </ul>
     </section>
   {/if}

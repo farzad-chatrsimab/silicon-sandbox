@@ -46,8 +46,12 @@ export interface NetLooks {
   netOfPort: Map<string, number>;
 }
 
-/** Work out each wire's look from the compiled board (null = not compiled yet). */
-export function netLooks(compiled: CompiledBoard | null, layout: BoardLayout): NetLooks {
+/**
+ * Work out each wire's look from the compiled board (null = not compiled yet). `prefix`
+ * shows the inside of a custom chip: the compiled board names its parts `chip/part`, so
+ * looking inside chip `p5` means taking the nets of everything named `p5/…`.
+ */
+export function netLooks(compiled: CompiledBoard | null, layout: BoardLayout, prefix = ''): NetLooks {
   const looks: NetLooks = {
     byWire: new Map(),
     byPort: new Map(),
@@ -55,6 +59,7 @@ export function netLooks(compiled: CompiledBoard | null, layout: BoardLayout): N
     netOfPort: new Map(),
   };
   if (!compiled) return looks;
+  const local = (key: string) => (prefix ? (key.startsWith(prefix) ? key.slice(prefix.length) : null) : key);
   const perNet: WireLook[] = compiled.nets.map((net) => {
     switch (net.kind) {
       case 'addr':
@@ -64,7 +69,10 @@ export function netLooks(compiled: CompiledBoard | null, layout: BoardLayout): N
       case 'invalid':
         return net.kind;
       case 'logic': {
-        const clk = net.ports.some((key) => layout.ports.get(key)?.def.kind === 'clk');
+        const clk = net.ports.some((key) => {
+          const k = local(key);
+          return k !== null && layout.ports.get(k)?.def.kind === 'clk';
+        });
         if (clk) return 'clk';
         return net.width > 1 ? 'bus' : 'bit';
       }
@@ -73,12 +81,16 @@ export function netLooks(compiled: CompiledBoard | null, layout: BoardLayout): N
     }
   });
   for (const [wire, n] of Object.entries(compiled.wireNet)) {
-    looks.byWire.set(wire, perNet[n] ?? 'unknown');
-    looks.netOfWire.set(wire, n);
+    const w = local(wire);
+    if (w === null) continue;
+    looks.byWire.set(w, perNet[n] ?? 'unknown');
+    looks.netOfWire.set(w, n);
   }
   for (const [key, n] of Object.entries(compiled.portNet)) {
-    looks.byPort.set(key, perNet[n] ?? 'unknown');
-    looks.netOfPort.set(key, n);
+    const k = local(key);
+    if (k === null) continue;
+    looks.byPort.set(k, perNet[n] ?? 'unknown');
+    looks.netOfPort.set(k, n);
   }
   return looks;
 }
@@ -155,8 +167,6 @@ export interface RenderInput {
   /** Milliseconds, for blinking and flashing. */
   time: number;
   minimap: boolean;
-  /** Chip design colours by chip id. */
-  chipColors: ReadonlyMap<string, number>;
 }
 
 // ------------------------------------------------------------------ grid
@@ -522,8 +532,7 @@ function drawPart(
     ctx.fillRect(x, y, w, Math.max(1, Math.round(z / 4)));
     return;
   }
-  const chipColor = pl.part.type === 'chip' ? st.chipColors.get(String(pl.props.def)) : undefined;
-  const sprite = partSprite(pl, detail, chipColor);
+  const sprite = partSprite(pl, detail);
   if (!sprite) return;
   const dx = Math.round(x - MARGIN * s);
   const dy = Math.round(y - MARGIN * s);

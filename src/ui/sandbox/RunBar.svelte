@@ -5,7 +5,8 @@
   import { doc } from '../state/doc.svelte';
   import { sim } from '../state/sim.svelte';
 
-  const speedName = (s: number) => (s === 0 ? 'Max' : `${s}×`);
+  /** 1e-8 is slow enough to watch single gates switch (one gate delay ≈ a fifth of a second). */
+  const speedName = (s: number) => (s === 0 ? 'Max' : s < 1e-4 ? 'Slow-mo' : `${s}×`);
 
   /** Simulated time, in the unit that reads best. */
   function fmtTime(ticks: number): string {
@@ -86,6 +87,15 @@
     </button>
     <button
       class="btn btn-sm btn-ghost btn-icon"
+      disabled={!hasMachine}
+      onclick={() => sim.step('change')}
+      title="Gate step: jump to the next moment any signal changes, such as one gate switching or a clock edge (G)"
+      aria-label="Gate step"
+    >
+      <Icon name="wave" size={24} />
+    </button>
+    <button
+      class="btn btn-sm btn-ghost btn-icon"
       disabled={!hasMachine || tl.count < 2}
       onclick={() => sim.stepBack()}
       title="Step back in time (B)"
@@ -129,7 +139,10 @@
     />
   </label>
 
-  <label class="speed" title="Simulation speed (1× = real time)">
+  <label
+    class="speed"
+    title="Simulation speed (1× = real time; Slow-mo lets you watch gates switch one by one)"
+  >
     <span class="sr-only">Speed</span>
     <select value={sim.speed} onchange={(e) => sim.setSpeed(Number(e.currentTarget.value))}>
       {#each SPEEDS as s (s)}

@@ -1,9 +1,13 @@
 <script lang="ts">
-  import { PART_DEFS, type PartCategory, type PartDef } from '../../engine';
+  import { onMount } from 'svelte';
+  import { PART_DEFS, type ChipDef, type PartCategory, type PartDef } from '../../engine';
   import { sfx } from '../../audio/sfx';
   import Icon from '../components/Icon.svelte';
   import type { BoardController } from '../board/controller.svelte';
+  import { chipClosure } from '../state/chips';
   import { doc } from '../state/doc.svelte';
+  import { library } from '../state/library.svelte';
+  import { toast } from '../state/toast.svelte';
   import { partPreview } from './preview';
 
   interface Props {
@@ -13,8 +17,8 @@
   }
   let { controller: ctl, onpick }: Props = $props();
 
-  /** Parts that only make sense inside the chip designer. */
-  const HIDDEN = new Set(['pin']);
+  /** Parts that only make sense inside a chip's design. */
+  const CHIP_ONLY = new Set(['pin']);
 
   const SECTIONS: { id: PartCategory; title: string; hint: string }[] = [
     { id: 'core', title: 'The computer', hint: 'CPU, clock, power and memory' },
@@ -33,6 +37,10 @@
     blurb: string;
     category: PartCategory;
     words: string;
+    /** The chip designs a custom chip needs (itself and every chip inside it). */
+    chips?: ChipDef[];
+    /** A custom chip saved in My chips. */
+    saved?: boolean;
   }
 
   let query = $state('');
@@ -45,33 +53,62 @@
     custom: true,
   });
 
-  const cards = $derived.by(() => {
+  onMount(() => {
+    void library.load();
+  });
+
+  /** The built-in parts never change. */
+  const builtIn: Card[] = [];
+  for (const def of Object.values(PART_DEFS) as PartDef[]) {
+    builtIn.push({
+      key: def.type,
+      type: def.type,
+      props: {},
+      name: def.name,
+      blurb: def.blurb,
+      category: def.category,
+      words: [def.name, def.type, def.blurb, ...(def.keywords ?? [])].join(' ').toLowerCase(),
+    });
+  }
+
+  function chipCard(chip: ChipDef, chips: ChipDef[], saved: boolean): Card {
+    return {
+      key: `chip:${chip.id}`,
+      type: 'chip',
+      props: { def: chip.id },
+      name: chip.name,
+      blurb: chip.description || 'A chip you designed.',
+      category: 'custom',
+      words: `${chip.name} ${chip.description ?? ''} custom chip my chips`.toLowerCase(),
+      chips,
+      saved,
+    };
+  }
+
+  /** Chip designs on this board, then the ones saved in My chips (the board's copy wins). */
+  const chipCards = $derived.by(() => {
+    void doc.version;
+    const board = doc.board.chips;
+    // Inside a chip, a chip that has it inside would contain itself.
+    const inside = new Set(doc.scope.map((s) => s.chip));
+    const fits = (closure: ChipDef[]) => !closure.some((d) => inside.has(d.id));
     const list: Card[] = [];
-    for (const def of Object.values(PART_DEFS) as PartDef[]) {
-      if (HIDDEN.has(def.type)) continue;
-      list.push({
-        key: def.type,
-        type: def.type,
-        props: {},
-        name: def.name,
-        blurb: def.blurb,
-        category: def.category,
-        words: [def.name, def.type, def.blurb, ...(def.keywords ?? [])].join(' ').toLowerCase(),
-      });
+    for (const chip of board) {
+      const closure = chipClosure(chip.id, board);
+      if (fits(closure)) list.push(chipCard(chip, closure, !!library.get(chip.id)));
     }
-    for (const chip of doc.board.chips) {
-      list.push({
-        key: `chip:${chip.id}`,
-        type: 'chip',
-        props: { def: chip.id },
-        name: chip.name,
-        blurb: chip.description ?? 'A custom chip.',
-        category: 'custom',
-        words: `${chip.name} ${chip.description ?? ''} custom chip`.toLowerCase(),
-      });
+    for (const chip of library.chips) {
+      if (board.some((c) => c.id === chip.id)) continue;
+      const closure = library.closure(chip.id);
+      if (fits(closure)) list.push(chipCard(chip, closure, true));
     }
     return list;
   });
+
+  const cards = $derived([
+    ...builtIn.filter((c) => !CHIP_ONLY.has(c.type) || doc.scope.length > 0),
+    ...chipCards,
+  ]);
 
   const filtered = $derived.by(() => {
     const q = query.trim().toLowerCase();
@@ -93,7 +130,7 @@
     const el = e.currentTarget as HTMLElement;
     el.setPointerCapture(e.pointerId);
     dragging = { id: e.pointerId, el };
-    ctl.beginPlace(card.type, card.props, undefined, true);
+    ctl.beginPlace(card.type, card.props, undefined, true, card.chips);
     sfx.play('select');
     onpick?.();
   }
@@ -112,14 +149,34 @@
     // Keyboard activation (Enter/Space) has no pointer: place it in the middle of the view.
     if (e.detail !== 0) return;
     ctl.cancel();
-    ctl.placeAtCenter(card.type, card.props);
+    ctl.placeAtCenter(card.type, card.props, undefined, card.chips);
     onpick?.();
+  }
+
+  /** Take a design out of My chips (boards that use it keep their own copy). */
+  async function forget(card: Card): Promise<void> {
+    const id = String(card.props.def);
+    const users = library.usedBy(id);
+    if (users.length) {
+      toast(
+        `“${card.name}” is inside ${users.map((u) => `“${u}”`).join(', ')} in My chips. Remove that first.`,
+        'warn',
+      );
+      return;
+    }
+    const keep = library.closure(id);
+    await library.remove(id);
+    sfx.play('remove');
+    toast(`Removed “${card.name}” from My chips.`, 'info', 6000, {
+      label: 'Undo',
+      run: () => void library.save(id, keep),
+    });
   }
 
   function searchKey(e: KeyboardEvent): void {
     if (e.key === 'Enter' && filtered.length) {
       const card = filtered[0]!;
-      ctl.placeAtCenter(card.type, card.props);
+      ctl.placeAtCenter(card.type, card.props, undefined, card.chips);
       onpick?.();
     } else if (e.key === 'Escape') {
       query = '';
@@ -170,13 +227,23 @@
                       use:partPreview={{
                         type: card.type,
                         props: card.props,
-                        chips: doc.board.chips,
+                        chips: card.chips,
                         box: 44,
                       }}
                     ></canvas>
                   </span>
                   <span class="name">{card.name}</span>
                 </button>
+                {#if card.saved}
+                  <button
+                    class="forget"
+                    title="Remove from My chips"
+                    aria-label="Remove {card.name} from My chips"
+                    onclick={() => void forget(card)}
+                  >
+                    <Icon name="close" size={16} />
+                  </button>
+                {/if}
               </li>
             {/each}
           </ul>
@@ -245,6 +312,33 @@
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
     gap: 6px;
+  }
+  li {
+    position: relative;
+  }
+  .forget {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    display: grid;
+    padding: 1px;
+    background: var(--c0);
+    border: 0;
+    color: var(--ui-text-dim);
+    cursor: pointer;
+    opacity: 0;
+  }
+  li:hover .forget,
+  .forget:focus-visible {
+    opacity: 1;
+  }
+  @media (hover: none) {
+    .forget {
+      opacity: 1;
+    }
+  }
+  .forget:hover {
+    color: var(--ui-danger);
   }
   .card {
     display: flex;

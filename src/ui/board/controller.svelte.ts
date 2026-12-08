@@ -5,8 +5,8 @@
  * commands so they can be undone.
  */
 import { sfx } from '../../audio/sfx';
-import { BOARD_FORMAT, defOf, type PortKind, type Props } from '../../engine';
-import { MoveItems, SetProps, UpdateNote } from '../state/commands';
+import { BOARD_FORMAT, defOf, type ChipDef, type PortKind, type Props } from '../../engine';
+import { AddChipDefs, Batch, MoveItems, SetProps, UpdateNote, type Command } from '../state/commands';
 import { getClip, setClip } from '../state/clipboard';
 import { doc, NO_SELECTION, selectionOf, selectionSize, type Selection } from '../state/doc.svelte';
 import { addNote, connect, copyItems, pasteItems, placePart, remove, splitWire } from '../state/edits';
@@ -58,6 +58,8 @@ type Mode =
       at: Pt | null;
       dragging: boolean;
       moved: boolean;
+      /** Chip designs from the library that the board doesn't have yet. */
+      chips: ChipDef[];
     }
   | { kind: 'resize'; note: string; w: number; h: number; start: Pt }
   | { kind: 'minimap' }
@@ -72,6 +74,8 @@ export interface ControllerHooks {
   inspect?(partId: string): void;
   /** Double-click on a note. */
   editNote?(noteId: string): void;
+  /** Esc with nothing to cancel or deselect: go up a zoom level. Return true if it did. */
+  back?(): boolean;
 }
 
 interface PointerInfo {
@@ -281,7 +285,7 @@ export class BoardController {
         this.updateGhost(w);
         return;
       case 'resize': {
-        const note = doc.board.notes.find((n) => n.id === m.note);
+        const note = doc.target.notes.find((n) => n.id === m.note);
         if (!note) return;
         const nw = Math.max(4, Math.round(w.x - note.x));
         const nh = Math.max(2, Math.round(w.y - note.y));
@@ -355,7 +359,7 @@ export class BoardController {
     if (this.mode.kind === 'press' && this.mode.interacted && this.mode.hit.kind === 'part')
       this.interact(this.mode.hit.part, this.mode.world, false);
     if (this.mode.kind === 'drag' && this.mode.preview) {
-      this.mode.preview.revert(doc.board);
+      this.mode.preview.revert(doc.target);
       doc.changed();
     }
     if (this.mode.kind !== 'place' && this.mode.kind !== 'wire') this.mode = { kind: 'idle' };
@@ -370,7 +374,7 @@ export class BoardController {
     if (hit.kind === 'part') this.hooks.inspect?.(hit.part.part.id);
     else if (hit.kind === 'note') this.hooks.editNote?.(hit.note.id);
     else if (hit.kind === 'wire') {
-      const r = splitWire(doc.board, this.layout, hit.wire, hit.segment, hit.at);
+      const r = splitWire(doc.target, this.layout, hit.wire, hit.segment, hit.at);
       if (r) {
         doc.run(r.cmd);
         doc.selectIds({ parts: [r.junction] });
@@ -615,9 +619,9 @@ export class BoardController {
     const dy = Math.round(w.y - m.start.y);
     if (dx === m.dx && dy === m.dy) return;
     // Preview the move on the real board (outside the undo history) so wires follow.
-    m.preview?.revert(doc.board);
-    m.preview = dx || dy ? new MoveItems(doc.board, m.parts, m.notes, dx, dy) : null;
-    m.preview?.apply(doc.board);
+    m.preview?.revert(doc.target);
+    m.preview = dx || dy ? new MoveItems(doc.target, m.parts, m.notes, dx, dy) : null;
+    m.preview?.apply(doc.target);
     m.dx = dx;
     m.dy = dy;
     doc.version++;
@@ -627,9 +631,9 @@ export class BoardController {
   private endDrag(m: Extract<Mode, { kind: 'drag' }>): void {
     this.mode = { kind: 'idle' };
     this.cursor = 'move';
-    m.preview?.revert(doc.board);
+    m.preview?.revert(doc.target);
     if (m.dx || m.dy) {
-      doc.run(new MoveItems(doc.board, m.parts, m.notes, m.dx, m.dy));
+      doc.run(new MoveItems(doc.target, m.parts, m.notes, m.dx, m.dy));
       doc.seal();
       sfx.play('place');
     } else {
@@ -696,7 +700,7 @@ export class BoardController {
     const path = m.bends.map((b) => [Math.floor(b.x), Math.floor(b.y)] as [number, number]);
     const from = { part: m.from.partId, port: m.from.def.id };
     if (target.kind === 'port') {
-      const r = connect(doc.board, from, { part: target.port.partId, port: target.port.def.id }, path);
+      const r = connect(doc.target, from, { part: target.port.partId, port: target.port.def.id }, path);
       if (!r) {
         toast('Those two pins are already connected.', 'info');
         return false;
@@ -713,7 +717,7 @@ export class BoardController {
       return true;
     }
     if (target.kind === 'wire') {
-      const r = splitWire(doc.board, this.layout, target.wire, target.segment, target.at, from, path);
+      const r = splitWire(doc.target, this.layout, target.wire, target.segment, target.at, from, path);
       if (!r) return false;
       doc.run(r.cmd);
       doc.seal();
@@ -756,7 +760,7 @@ export class BoardController {
     if (dbl || e.detail >= 2) {
       // Double-click on empty board: end the wire in a new junction.
       m.bends.pop();
-      const j = placePart(doc.board, 'junction', Math.floor(w.x), Math.floor(w.y));
+      const j = placePart(doc.target, 'junction', Math.floor(w.x), Math.floor(w.y));
       doc.run(j.cmd);
       const junction = this.layout.port(j.id, 'J');
       if (junction) this.finishWire(m, { kind: 'port', port: junction });
@@ -778,9 +782,9 @@ export class BoardController {
   // ---------------------------------------------------------------- placing
 
   /** Start placing a part (from the drawer). `drag` = the pointer is held down. */
-  beginPlace(type: string, props: Props = {}, label?: string, drag = false): void {
+  beginPlace(type: string, props: Props = {}, label?: string, drag = false, chips: ChipDef[] = []): void {
     this.cancel();
-    this.mode = { kind: 'place', type, props, label, at: null, dragging: drag, moved: false };
+    this.mode = { kind: 'place', type, props, label, at: null, dragging: drag, moved: false, chips };
     this.placing = true;
     this.cursor = 'copy';
     this.status = 'Click the board to place it (hold Shift to place several). Esc cancels.';
@@ -808,7 +812,27 @@ export class BoardController {
     else this.cancel();
   }
 
-  private ghostLayout(type: string, props: Props, x: number, y: number, label?: string): PartLayout | null {
+  /** Chip designs a part being placed can use: the board's, and any it brings along. */
+  private placeChips(extra: ChipDef[] = []): ChipDef[] {
+    const own = doc.target.chips;
+    const more = extra.filter((c) => !own.some((o) => o.id === c.id));
+    return more.length ? [...own, ...more] : own;
+  }
+
+  /** The command that places a part, adding any chip designs it needs first. */
+  private withChips(cmd: Command, extra: ChipDef[]): Command {
+    const missing = extra.filter((c) => !doc.target.chips.some((o) => o.id === c.id));
+    return missing.length ? new Batch(cmd.label, [new AddChipDefs(cmd.label, missing), cmd]) : cmd;
+  }
+
+  private ghostLayout(
+    type: string,
+    props: Props,
+    x: number,
+    y: number,
+    label?: string,
+    extra: ChipDef[] = [],
+  ): PartLayout | null {
     const part = { id: '__ghost__', type, x, y, props, ...(label ? { label } : {}) };
     const layout = new BoardLayout(
       {
@@ -818,7 +842,7 @@ export class BoardController {
         parts: [part],
         wires: [],
         notes: [],
-        chips: doc.board.chips,
+        chips: this.placeChips(extra),
       },
       this.layout.wireStyle,
     );
@@ -828,12 +852,12 @@ export class BoardController {
   private updateGhost(w: Pt): void {
     const m = this.mode;
     if (m.kind !== 'place') return;
-    const def = defOf({ type: m.type, props: m.props }, doc.board.chips);
+    const def = defOf({ type: m.type, props: m.props }, this.placeChips(m.chips));
     const size = def ? def.size({ ...def.defaults, ...m.props }) : { w: 1, h: 1 };
     const x = Math.round(w.x - size.w / 2);
     const y = Math.round(w.y - size.h / 2);
     m.at = { x, y };
-    const pl = this.ghostLayout(m.type, m.props, x, y, m.label);
+    const pl = this.ghostLayout(m.type, m.props, x, y, m.label, m.chips);
     if (!pl) return;
     this.setOverlay({ ghost: { pl, ok: this.free(pl.rect) } });
   }
@@ -857,8 +881,8 @@ export class BoardController {
       this.status = "There's already a part there. Find an empty spot.";
       return;
     }
-    const { cmd, id } = placePart(doc.board, m.type, m.at.x, m.at.y, m.props, m.label);
-    doc.run(cmd);
+    const { cmd, id } = placePart(doc.target, m.type, m.at.x, m.at.y, m.props, m.label);
+    doc.run(this.withChips(cmd, m.chips));
     doc.seal();
     doc.selectIds({ parts: [id] });
     sfx.play('place');
@@ -875,15 +899,15 @@ export class BoardController {
   }
 
   /** Place a part at the middle of the view (keyboard users, Enter in the drawer). */
-  placeAtCenter(type: string, props: Props = {}, label?: string): string | null {
+  placeAtCenter(type: string, props: Props = {}, label?: string, chips: ChipDef[] = []): string | null {
     const c = this.camera.toWorld(this.width / 2, this.height / 2);
-    const def = defOf({ type, props }, doc.board.chips);
+    const def = defOf({ type, props }, this.placeChips(chips));
     const size = def ? def.size({ ...def.defaults, ...props }) : { w: 1, h: 1 };
     let x = Math.round(c.x - size.w / 2);
     let y = Math.round(c.y - size.h / 2);
     // Step right until there is room.
     for (let i = 0; i < 40; i++) {
-      const pl = this.ghostLayout(type, props, x, y);
+      const pl = this.ghostLayout(type, props, x, y, undefined, chips);
       if (pl && this.free(pl.rect)) break;
       x += 2;
       if (i % 10 === 9) {
@@ -891,8 +915,8 @@ export class BoardController {
         y += size.h + 1;
       }
     }
-    const { cmd, id } = placePart(doc.board, type, x, y, props, label);
-    doc.run(cmd);
+    const { cmd, id } = placePart(doc.target, type, x, y, props, label);
+    doc.run(this.withChips(cmd, chips));
     doc.seal();
     doc.selectIds({ parts: [id] });
     sfx.play('place');
@@ -915,7 +939,8 @@ export class BoardController {
     }
     if (key === 'Escape') {
       if (this.mode.kind !== 'idle') this.cancel();
-      else doc.clearSelection();
+      else if (selectionSize(doc.selection)) doc.clearSelection();
+      else return this.hooks.back?.() ?? false;
       return true;
     }
     if (mod) {
@@ -951,7 +976,7 @@ export class BoardController {
         const dy = key === 'ArrowUp' ? -step : key === 'ArrowDown' ? step : 0;
         const s = doc.selection;
         if (s.parts.size || s.notes.size) {
-          doc.run(new MoveItems(doc.board, [...s.parts], [...s.notes], dx, dy, 'Nudge'));
+          doc.run(new MoveItems(doc.target, [...s.parts], [...s.notes], dx, dy, 'Nudge'));
         } else {
           this.camera.panBy(-dx * 3 * this.camera.zoom, -dy * 3 * this.camera.zoom);
         }
@@ -985,7 +1010,7 @@ export class BoardController {
 
   /** Select the next/previous part (keyboard users can visit every part this way). */
   cycle(dir: 1 | -1): void {
-    const parts = doc.board.parts.filter((p) => p.type !== 'junction');
+    const parts = doc.target.parts.filter((p) => p.type !== 'junction');
     if (!parts.length) return;
     const current = doc.selectedPart;
     const i = current ? parts.findIndex((p) => p.id === current) : -1;
@@ -1006,7 +1031,7 @@ export class BoardController {
   cancel(): void {
     const m = this.mode;
     if (m.kind === 'drag' && m.preview) {
-      m.preview.revert(doc.board);
+      m.preview.revert(doc.target);
       doc.version++;
     }
     this.mode = { kind: 'idle' };
@@ -1045,7 +1070,7 @@ export class BoardController {
   }
 
   selectAll(): void {
-    const b = doc.board;
+    const b = doc.target;
     doc.selectIds({
       parts: b.parts.map((p) => p.id),
       wires: b.wires.map((w) => w.id),
@@ -1056,7 +1081,7 @@ export class BoardController {
   deleteSelection(label = 'Delete'): void {
     const s = doc.selection;
     if (!selectionSize(s)) return;
-    const cmd = remove(doc.board, ids(s));
+    const cmd = remove(doc.target, ids(s));
     if (!cmd) return;
     doc.run(label === 'Delete' ? cmd : Object.assign(cmd, { label }));
     doc.seal();
@@ -1065,7 +1090,7 @@ export class BoardController {
   }
 
   copy(): boolean {
-    const clip = copyItems(doc.board, ids(doc.selection));
+    const clip = copyItems(doc.target, ids(doc.selection));
     if (!clip) return false;
     setClip(clip);
     toast(`Copied ${clip.items.parts.length + clip.items.notes.length} item(s)`, 'info', 1500);
@@ -1084,7 +1109,8 @@ export class BoardController {
       this.lastPointer && this.inside(this.lastPointer)
         ? cellAt(this.world(this.lastPointer))
         : cellAt(this.camera.toWorld(this.width / 2, this.height / 2));
-    const r = pasteItems(doc.board, clip, target.x - Math.min(...xs), target.y - Math.min(...ys));
+    if (this.wouldContainItself(clip.chips)) return;
+    const r = pasteItems(doc.target, clip, target.x - Math.min(...xs), target.y - Math.min(...ys));
     if (!r) return;
     doc.run(r.cmd);
     doc.seal();
@@ -1092,10 +1118,18 @@ export class BoardController {
     sfx.play('place');
   }
 
+  /** Inside a chip, a copy of that chip (or of a chip holding it) would make it infinitely big. */
+  private wouldContainItself(chips: readonly ChipDef[]): boolean {
+    const inside = new Set(doc.scope.map((s) => s.chip));
+    const hit = chips.find((c) => inside.has(c.id));
+    if (hit) toast(`“${hit.name}” can’t go inside itself.`, 'warn');
+    return !!hit;
+  }
+
   duplicate(): void {
-    const clip = copyItems(doc.board, ids(doc.selection));
+    const clip = copyItems(doc.target, ids(doc.selection));
     if (!clip) return;
-    const r = pasteItems(doc.board, clip, 2, 2);
+    const r = pasteItems(doc.target, clip, 2, 2);
     if (!r) return;
     doc.run(r.cmd);
     doc.seal();
@@ -1105,7 +1139,7 @@ export class BoardController {
 
   addNoteAtCenter(): void {
     const c = cellAt(this.camera.toWorld(this.width / 2, this.height / 2));
-    const { cmd, id } = addNote(doc.board, c.x - 6, c.y - 2);
+    const { cmd, id } = addNote(doc.target, c.x - 6, c.y - 2);
     doc.run(cmd);
     doc.seal();
     doc.selectIds({ notes: [id] });
@@ -1117,7 +1151,7 @@ export class BoardController {
   private startPinch(): void {
     const m = this.mode;
     if (m.kind === 'drag' && m.preview) {
-      m.preview.revert(doc.board);
+      m.preview.revert(doc.target);
       doc.version++;
     }
     if (m.kind === 'wire' || m.kind === 'place') return;
@@ -1154,7 +1188,7 @@ export class BoardController {
   // ---------------------------------------------------------------- minimap
 
   private miniVisible(): boolean {
-    return this.overlayMinimap && doc.board.parts.length > 0;
+    return this.overlayMinimap && doc.target.parts.length > 0;
   }
 
   /** Set by the canvas from the settings. */

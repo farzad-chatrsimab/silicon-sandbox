@@ -4,7 +4,7 @@
  * everything quietly falls back to memory for this visit.
  */
 import { createStore, del, get, set, type UseStore } from 'idb-keyval';
-import { normalizeBoard, type Board } from '../../engine';
+import { BOARD_FORMAT, normalizeBoard, type Board, type ChipDef } from '../../engine';
 
 export interface SavedBoard {
   id: string;
@@ -16,6 +16,7 @@ export interface SavedBoard {
 
 const AUTOSAVE = 'autosave';
 const INDEX = 'index';
+const CHIPS = 'chips';
 
 let store: UseStore | null = null;
 const memory = new Map<string, unknown>();
@@ -125,4 +126,25 @@ export async function deleteBoard(id: string): Promise<void> {
     INDEX,
     index.filter((e) => e.id !== id),
   );
+}
+
+/** The custom chip library ("My chips"): designs to use on any board. */
+export async function loadChipLibrary(): Promise<ChipDef[]> {
+  const raw = await read<unknown>(CHIPS);
+  if (!Array.isArray(raw)) return [];
+  // Checked like anything else that comes from storage.
+  const wrapped = {
+    format: BOARD_FORMAT,
+    version: 1,
+    name: 'library',
+    parts: [],
+    wires: [],
+    notes: [],
+    chips: raw,
+  };
+  return normalizeBoard(wrapped).board.chips;
+}
+
+export async function saveChipLibrary(chips: ChipDef[]): Promise<void> {
+  await write(CHIPS, chips);
 }

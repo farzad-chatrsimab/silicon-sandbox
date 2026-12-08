@@ -15,7 +15,16 @@ import {
   type WireInstance,
 } from '../../engine';
 import type { BoardLayout, Pt } from '../board/geometry';
-import { AddItems, Batch, RemoveItems, type Command, type ItemIds, type Items } from './commands';
+import {
+  AddChipDefs,
+  AddItems,
+  Batch,
+  RemoveItems,
+  type Command,
+  type ItemIds,
+  type Items,
+} from './commands';
+import { chipClosure } from './chips';
 
 /** Ids already used on a board (and by items about to be added). */
 function idPool(board: Board): Set<string> {
@@ -163,11 +172,14 @@ export function copyItems(board: Board, ids: ItemIds): Clip | null {
     notes: board.notes.filter((n) => ids.notes.includes(n.id)),
   };
   if (!items.parts.length && !items.notes.length) return null;
-  const chipIds = new Set(items.parts.filter((p) => p.type === 'chip').map((p) => String(p.props.def)));
+  // The designs of the chips copied, and of every chip inside those.
+  const chips = new Map<string, ChipDef>();
+  for (const p of items.parts)
+    if (p.type === 'chip') for (const d of chipClosure(String(p.props.def), board.chips)) chips.set(d.id, d);
   const clip: Clip = {
     format: 'silicon-sandbox/clip',
     items: JSON.parse(JSON.stringify(items)) as Items,
-    chips: board.chips.filter((c) => chipIds.has(c.id)),
+    chips: JSON.parse(JSON.stringify([...chips.values()])) as ChipDef[],
   };
   return clip;
 }
@@ -204,25 +216,12 @@ export function pasteItems(
   const known = new Set(board.chips.map((c) => c.id));
   const chips = clip.chips.filter((c) => !known.has(c.id));
   const add = new AddItems('Paste', { parts, wires, notes });
-  const cmd: Command = chips.length ? new Batch('Paste', [new AddChips(chips), add]) : add;
+  const cmd: Command = chips.length ? new Batch('Paste', [new AddChipDefs('Paste', chips), add]) : add;
   return {
     cmd,
     ids: { parts: parts.map((p) => p.id), wires: wires.map((w) => w.id), notes: notes.map((n) => n.id) },
     chips,
   };
-}
-
-/** Add custom chip designs to the board (pasting or placing a chip from the library). */
-export class AddChips implements Command {
-  readonly label = 'Add chip design';
-  constructor(readonly chips: ChipDef[]) {}
-  apply(b: Board): void {
-    b.chips.push(...this.chips);
-  }
-  revert(b: Board): void {
-    const ids = new Set(this.chips.map((c) => c.id));
-    b.chips = b.chips.filter((c) => !ids.has(c.id));
-  }
 }
 
 export function isClip(v: unknown): v is Clip {

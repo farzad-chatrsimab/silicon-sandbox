@@ -7,13 +7,18 @@
  */
 import type { BreakInfo, SoundEvent } from '../runtime/base';
 import type { Fault, MachineFrame, RuntimeDiagnostic, StopReason } from '../machine';
+import type { CpuRegister } from '../cpu/cpu';
 import type { Board, Props } from '../types';
 
 /** How often hosts advance the simulation (real milliseconds). */
 export const TICK_MS = 16;
 
-/** Simulation speed: simulated seconds per real second. `0` means "as fast as possible". */
-export const SPEEDS = [0.01, 0.1, 0.25, 0.5, 1, 2, 4, 10, 0] as const;
+/**
+ * Simulation speed: simulated seconds per real second. `0` means "as fast as possible".
+ * The slowest, 1e-8, makes one gate delay (2 ns) last a fifth of a second: slow enough to
+ * watch a change ripple through a circuit gate by gate.
+ */
+export const SPEEDS = [1e-8, 0.01, 0.1, 0.25, 0.5, 1, 2, 4, 10, 0] as const;
 
 /** UI → runner. */
 export type RunnerCommand =
@@ -21,8 +26,11 @@ export type RunnerCommand =
   | { type: 'board'; board: Board; version: number; fresh?: boolean }
   | { type: 'run' }
   | { type: 'pause' }
-  /** Advance one micro-step (one clock cycle of the CPU) or one whole instruction. */
-  | { type: 'step'; unit: 'micro' | 'instruction'; cpu?: string }
+  /**
+   * Advance one whole instruction, one micro-step (one clock cycle of the CPU), or to the
+   * next moment anything changes at all ('change': one gate delay, a clock edge…).
+   */
+  | { type: 'step'; unit: 'micro' | 'instruction' | 'change'; cpu?: string }
   /** Go back to the previous snapshot on the timeline. */
   | { type: 'stepBack' }
   /** Jump to a snapshot on the timeline (rewind). */
@@ -40,6 +48,8 @@ export type RunnerCommand =
   | { type: 'breakpoints'; cpu: string; addrs: number[] }
   | { type: 'watches'; cpu: string; addrs: number[] }
   | { type: 'poke'; id: string; offset: number; value: number }
+  /** Change a CPU register by hand (from the CPU close-up). */
+  | { type: 'setRegister'; cpu: string; reg: CpuRegister; value: number }
   | { type: 'fault'; fault: Fault }
   | { type: 'clearFaults' }
   | { type: 'cosmicRay' }

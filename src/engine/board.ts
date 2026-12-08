@@ -171,6 +171,7 @@ function cleanChip(raw: unknown, problems: string[], chipIds: Set<string>): Chip
         .slice(0, 8)
         .map((r) => r.slice(0, 8))
     : [];
+  const notes = cleanNotes(raw.notes);
   return {
     id,
     name: str(raw.name, 'Custom chip', 40),
@@ -182,6 +183,7 @@ function cleanChip(raw: unknown, problems: string[], chipIds: Set<string>): Chip
     pins,
     parts,
     wires: cleanWires(raw.wires, ids),
+    ...(notes.length ? { notes } : {}),
   };
 }
 

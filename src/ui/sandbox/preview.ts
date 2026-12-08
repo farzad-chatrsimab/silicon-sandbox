@@ -76,3 +76,38 @@ export function partPreview(canvas: HTMLCanvasElement, opts: PreviewOptions) {
     },
   };
 }
+
+/** Paint an 8×8 chip icon into a `<canvas>`, `scale` CSS pixels per icon pixel. */
+export function paintIcon(canvas: HTMLCanvasElement, icon: readonly string[], scale = 3): void {
+  const dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
+  const px = Math.round(scale * dpr);
+  canvas.width = px * 8;
+  canvas.height = px * 8;
+  canvas.style.width = `${(px * 8) / dpr}px`;
+  canvas.style.height = `${(px * 8) / dpr}px`;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  for (let y = 0; y < 8; y++)
+    for (let x = 0; x < 8; x++) {
+      const v = parseInt((icon[y] ?? '')[x] ?? '.', 16);
+      if (Number.isNaN(v)) continue;
+      ctx.fillStyle = color(v);
+      ctx.fillRect(x * px, y * px, px, px);
+    }
+}
+
+export function iconPreview(canvas: HTMLCanvasElement, icon: readonly string[]) {
+  let current = icon;
+  paintIcon(canvas, current);
+  const off = onPaletteChange(() => queueMicrotask(() => paintIcon(canvas, current)));
+  return {
+    update(next: readonly string[]) {
+      current = next;
+      paintIcon(canvas, current);
+    },
+    destroy() {
+      off();
+    },
+  };
+}

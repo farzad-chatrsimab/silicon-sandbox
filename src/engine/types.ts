@@ -123,6 +123,8 @@ export interface ChipDef {
   pins: ChipPinDef[];
   parts: PartInstance[];
   wires: WireInstance[];
+  /** Notes written inside the chip's design (only shown when you look inside). */
+  notes?: NoteInstance[];
 }
 
 export const BOARD_FORMAT = 'silicon-sandbox/board';

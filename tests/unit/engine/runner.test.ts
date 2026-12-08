@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BoardBuilder,
   caption,
   cloneBoard,
+  GATE_DELAY,
   TICKS_PER_SECOND,
   type Board,
   type CpuView,
@@ -140,5 +142,44 @@ describe('simulation runner', () => {
     expect(m()).not.toBe(old);
     expect(lastFrame().frame.time).toBe(0);
     expect(lastFrame().status.running).toBe(false);
+  });
+
+  it('gate-steps: each step goes to the next moment a signal changes', () => {
+    // A switch through two inverters to a lamp: the change takes two gate delays to arrive.
+    const b = new BoardBuilder();
+    b.part('toggle', 0, 0, {}, 'IN', 't');
+    b.part('not', 6, 0, {}, undefined, 'n1');
+    b.part('not', 12, 0, {}, undefined, 'n2');
+    b.part('lamp', 18, 0, {}, 'OUT', 'l');
+    b.wire('t', 'Y', 'n1', 'A');
+    b.wire('n1', 'Y', 'n2', 'A');
+    b.wire('n2', 'Y', 'l', 'A');
+    const { host, m, lastFrame } = setup(b.build());
+    // Let power-on settle, then flip the switch.
+    for (let i = 0; i < 20; i++) host.send({ type: 'step', unit: 'change' });
+    const lamp = () => (m().part('l')!.view() as { state: number }).state;
+    expect(lamp()).toBe(0);
+    host.send({ type: 'setProps', id: 't', props: { on: true } });
+    const start = lastFrame().frame.time;
+    const times: number[] = [];
+    for (let i = 0; i < 6 && lamp() !== 1; i++) {
+      host.send({ type: 'step', unit: 'change' });
+      times.push(lastFrame().frame.time);
+    }
+    expect(lamp()).toBe(1);
+    // It arrived in small steps, never more than a gate delay at a time.
+    expect(times.length).toBeGreaterThanOrEqual(2);
+    let prev = start;
+    for (const t of times) {
+      expect(t - prev).toBeLessThanOrEqual(GATE_DELAY);
+      prev = t;
+    }
+    expect(prev - start).toBeLessThanOrEqual(3 * GATE_DELAY);
+  });
+
+  it('lets you change a CPU register by hand', () => {
+    const { host, id, lastFrame } = setup();
+    host.send({ type: 'setRegister', cpu: id('cpu'), reg: 'a', value: 0x42 });
+    expect((lastFrame().frame.parts[id('cpu')] as CpuView).a).toBe(0x42);
   });
 });
