@@ -156,6 +156,7 @@
       ctl.pendingFit = false;
       ctl.fit();
     }
+    if (ctl.width > 0 && ctl.height > 0) ctl.flushFocus();
     invalidate();
   }
 
@@ -234,6 +235,7 @@
     if (ctl.pendingFit && ctl.width > 0) {
       ctl.pendingFit = false;
       ctl.fit();
+      ctl.flushFocus();
     }
   });
 

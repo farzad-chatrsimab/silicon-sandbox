@@ -47,3 +47,10 @@ export function rail(b: BoardBuilder, y: number, pins: PinSpot[], extra: number[
   for (const p of pins) b.wire(p.part, p.port, junctions.get(p.x)!, 'J');
   return junctions;
 }
+
+/** Roughly how many cells tall a note must be to fit its text (the pixel font fits ~2.2 characters per cell). */
+export function noteHeight(text: string, w: number): number {
+  const perLine = Math.max(8, Math.floor((w - 1) * 2.2));
+  const lines = text.split('\n').reduce((n, para) => n + Math.max(1, Math.ceil(para.length / perLine)), 0);
+  return Math.ceil(lines * 0.95 + 2);
+}

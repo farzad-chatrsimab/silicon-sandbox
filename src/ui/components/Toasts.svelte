@@ -2,14 +2,21 @@
   import Icon from './Icon.svelte';
   import { toasts } from '../state/toast.svelte';
 
-  const ICON = { info: 'info', ok: 'check', warn: 'warning', error: 'warning' } as const;
+  const ICON = { info: 'info', ok: 'check', warn: 'warning', error: 'warning', discovery: 'star' } as const;
 </script>
 
 <div class="toasts" role="status" aria-live="polite">
   {#each toasts.list as t (t.id)}
     <div class="toast {t.kind}">
-      <Icon name={ICON[t.kind]} size={16} />
-      <span>{t.text}</span>
+      {#if t.kind === 'discovery'}
+        <span class="badge" aria-hidden="true"><Icon name={t.icon ?? 'star'} size={24} /></span>
+      {:else}
+        <Icon name={t.icon ?? ICON[t.kind]} size={16} />
+      {/if}
+      <span class="body">
+        {#if t.title}<b class="title">{t.title}</b>{/if}
+        <span>{t.text}</span>
+      </span>
       {#if t.action}
         <button
           class="act"
@@ -63,6 +70,42 @@
   }
   .toast.error {
     border-color: var(--ui-danger);
+  }
+  .toast.discovery {
+    border-color: var(--ui-accent);
+    align-items: flex-start;
+  }
+  .body {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .title {
+    font-family: var(--font-head);
+    font-size: 11px;
+    line-height: 1.6;
+    color: var(--ui-accent);
+  }
+  .badge {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    background: var(--ui-accent);
+    color: var(--c0);
+    box-shadow: inset -3px -3px 0 0 rgb(0 0 0 / 0.25);
+    animation: shine 0.6s steps(4) 2;
+  }
+  @keyframes shine {
+    50% {
+      transform: scale(1.15);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .badge {
+      animation: none;
+    }
   }
   .act {
     margin-left: auto;

@@ -24,6 +24,7 @@ import {
 } from '../../engine';
 import { SyncHost, WorkerHost, type SimHost } from '../../engine/session/host';
 import type { NetLevel } from '../board/render';
+import { discoveries } from './discoveries.svelte';
 import { doc } from './doc.svelte';
 import { toast } from './toast.svelte';
 
@@ -137,16 +138,19 @@ class SimSession {
     this.notice = null;
     this.send({ type: 'step', unit });
     sfx.play('step');
+    if (unit === 'micro') discoveries.discover('micro-step');
   }
 
   stepBack(): void {
     this.stepped = true;
     this.send({ type: 'stepBack' });
     sfx.play('undo');
+    discoveries.discover('time-travel');
   }
 
   seek(index: number): void {
     this.send({ type: 'seek', index });
+    discoveries.discover('time-travel');
   }
 
   reset(): void {
@@ -301,6 +305,7 @@ class SimSession {
                   : `Stopped at breakpoint 0x${hex(e.hit.addr)}`;
         else if (e.reason === 'budget') this.notice = 'Paused: the machine was too busy to keep up.';
         sfx.play('discovery');
+        if (e.hit) discoveries.discover('breakpoint');
         return;
       case 'halted':
         this.notice = `The CPU ran HLT and halted at 0x${hex(e.hit.addr)}. Reset to start it again.`;

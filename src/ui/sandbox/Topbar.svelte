@@ -6,6 +6,7 @@
   import Icon from '../components/Icon.svelte';
   import { href } from '../route';
   import { doc } from '../state/doc.svelte';
+  import { fieldGuide } from '../state/fieldGuide.svelte';
   import { settings } from '../state/settings.svelte';
   import { sim } from '../state/sim.svelte';
 
@@ -131,6 +132,7 @@
       class="btn btn-ghost pbtn"
       class:err={errors}
       class:warn={!errors && warnings}
+      class:quiet={!count}
       aria-expanded={problemsOpen}
       aria-haspopup="true"
       onclick={() => (problemsOpen = !problemsOpen)}
@@ -170,7 +172,7 @@
 
   <div class="group zoom">
     <button
-      class="btn btn-ghost btn-icon"
+      class="btn btn-ghost btn-icon step"
       onclick={() => ctl.zoom(-1)}
       title="Zoom out (−)"
       aria-label="Zoom out"
@@ -179,7 +181,7 @@
     </button>
     <span class="pct" aria-label="Zoom {zoomPct} percent">{zoomPct}%</span>
     <button
-      class="btn btn-ghost btn-icon"
+      class="btn btn-ghost btn-icon step"
       onclick={() => ctl.zoom(1)}
       title="Zoom in (+)"
       aria-label="Zoom in"
@@ -197,6 +199,14 @@
   </div>
 
   <div class="group">
+    <button
+      class="btn btn-ghost"
+      onclick={() => fieldGuide.toggle()}
+      aria-pressed={fieldGuide.isOpen}
+      title="Field Guide: every part, idea and instruction explained (H)"
+    >
+      <Icon name="book" size={24} /><span class="wide-only">Guide</span>
+    </button>
     <button class="btn btn-ghost" onclick={() => ondialog('boards')} title="My boards, new board, open">
       <Icon name="open" size={24} /><span class="wide-only">Boards</span>
     </button>
@@ -342,7 +352,8 @@
     padding: 12px;
     color: var(--ui-ok);
   }
-  @media (max-width: 1000px) {
+  /* Labels go first, then the quieter readouts, so the bar always fits its window. */
+  @media (max-width: 1279px) {
     .wide-only {
       display: none;
     }
@@ -350,10 +361,16 @@
       max-width: 18vw;
     }
   }
-  @media (max-width: 720px) {
+  @media (max-width: 900px) {
     .zoom .pct,
+    .pbtn.quiet span {
+      display: none;
+    }
+  }
+  @media (max-width: 760px) {
     .pbtn span,
-    .name {
+    .name,
+    .zoom .step {
       display: none;
     }
   }

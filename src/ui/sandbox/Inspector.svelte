@@ -34,6 +34,8 @@
   import { toast } from '../state/toast.svelte';
   import { zoom } from '../state/zoom.svelte';
   import type { ChipRequest } from './ChipDialog.svelte';
+  import { guideEntry } from '../../content/guide';
+  import { fieldGuide } from '../state/fieldGuide.svelte';
   import { explain } from './explain';
   import LivePanel from './LivePanel.svelte';
   import { partPreview } from './preview';
@@ -201,6 +203,7 @@
   });
 
   const explanation = $derived(part ? explain(part.type, part.def, part.props) : null);
+  const guideFor = $derived(part?.def ? guideEntry(part.def.guide) : undefined);
 
   // ------------------------------------------------------------ wires
 
@@ -509,6 +512,11 @@
           </table>
         {/if}
         {#if explanation.tryIt}<p class="try"><Icon name="star" size={16} /> {explanation.tryIt}</p>{/if}
+        {#if guideFor}
+          <button class="btn btn-sm guide-link" onclick={() => fieldGuide.open(guideFor.id)}>
+            <Icon name="book" size={16} /> Read “{guideFor.title}” in the Field Guide
+          </button>
+        {/if}
         <p class="muted small">
           {#if part.def?.power}Draws {part.def.power} power unit{part.def.power > 1 ? 's' : ''}.{:else}Needs
             no power pin.{/if}
@@ -945,7 +953,8 @@
         <li>Double-click a chip, CPU or memory to look inside · <kbd>Esc</kbd> back out</li>
         <li><kbd>Ctrl</kbd>+<kbd>G</kbd> make a chip from the selection</li>
         <li><kbd>P</kbd> probe a wire · <kbd>K</kbd> cut a wire</li>
-        <li><kbd>E</kbd> code editor · <kbd>L</kbd> logic analyzer</li>
+        <li><kbd>E</kbd> code editor · <kbd>L</kbd> logic analyzer · <kbd>H</kbd> Field Guide</li>
+        <li><kbd>W</kbd> “What’s happening?”: the machine explained while it runs</li>
         <li><kbd>R</kbd> run · <kbd>S</kbd> step · <kbd>B</kbd> step back</li>
       </ul>
     </section>
@@ -1062,6 +1071,9 @@
   }
   .more {
     align-self: flex-start;
+  }
+  .guide-link {
+    margin-top: 4px;
   }
   .explain {
     background: var(--c0);

@@ -99,7 +99,11 @@
     </label>
     <label class="row">
       <input type="checkbox" bind:checked={settings.data.narration} />
-      <span>"What's happening?" narration while running</span>
+      <span>"What's happening?" narration while running (W)</span>
+    </label>
+    <label class="row">
+      <input type="checkbox" bind:checked={settings.data.discoveries} />
+      <span>Pop up a badge when you discover something new</span>
     </label>
   </fieldset>
 

@@ -2,27 +2,39 @@
   import { onMount, untrack } from 'svelte';
   import { sfx } from '../../audio/sfx';
   import { prebuiltComputer } from '../../boards/prebuilt';
-  import { clockHz, emptyBoard, KEY_CODES } from '../../engine';
+  import { challenge } from '../../content/challenges';
+  import { guideEntry, tryItBoard, type GuideEntry } from '../../content/guide';
+  import { scenario } from '../../content/scenarios';
+  import { clockHz, emptyBoard, KEY_CODES, type Board } from '../../engine';
   import { BoardController } from '../board/controller.svelte';
   import type { PartLayout, Pt } from '../board/geometry';
   import type { ProbeMark } from '../board/render';
   import Icon from '../components/Icon.svelte';
+  import Modal from '../components/Modal.svelte';
   import Toasts from '../components/Toasts.svelte';
+  import GuideBrowser from '../guide/GuideBrowser.svelte';
   import { router } from '../router.svelte';
   import { analyzer } from '../state/analyzer.svelte';
+  import { challenges } from '../state/challenge.svelte';
   import { debug, scopeKey } from '../state/debug.svelte';
   import { dock } from '../state/dock.svelte';
   import { doc } from '../state/doc.svelte';
+  import { pasteItems } from '../state/edits';
+  import { fieldGuide } from '../state/fieldGuide.svelte';
   import { loadAutosave, saveAutosave, saveBoard } from '../state/persist';
   import { settings } from '../state/settings.svelte';
   import { decodeBoard } from '../state/share';
   import { sim } from '../state/sim.svelte';
+  import { narration } from '../state/narration.svelte';
+  import { watchDiscoveries } from '../state/discoveryWatch.svelte';
   import { toast } from '../state/toast.svelte';
   import { zoom } from '../state/zoom.svelte';
   import AluInside from './AluInside.svelte';
   import BoardCanvas from './BoardCanvas.svelte';
   import BoardsDialog from './BoardsDialog.svelte';
   import Caption from './Caption.svelte';
+  import Narration from './Narration.svelte';
+  import ChallengeBar from './ChallengeBar.svelte';
   import ChipDialog, { type ChipRequest } from './ChipDialog.svelte';
   import CpuInside from './CpuInside.svelte';
   import Dock from './Dock.svelte';
@@ -240,10 +252,81 @@
 
   // ------------------------------------------------------------ loading
 
-  function show(board: Parameters<typeof doc.load>[0]): void {
+  function show(board: Parameters<typeof doc.load>[0], savedId: string | null = null): void {
     ctl.cancel();
     ctl.pendingFit = true;
-    doc.load(board);
+    doc.load(board, savedId);
+  }
+
+  /**
+   * Open a board from a link (a scenario, a challenge), keeping the board you had: the
+   * toast that follows offers to go back to it.
+   */
+  function openInstead(board: Board, message: string): void {
+    const had = doc.loads > 0;
+    const previous = had ? (JSON.parse(JSON.stringify(doc.board)) as Board) : null;
+    const previousId = had ? doc.savedId : null;
+    // Show it at once: the route changes right after this, and must find a board loaded.
+    show(board);
+    remix = null;
+    const offer = (prev: Board | null, id: string | null) =>
+      toast(
+        message,
+        'ok',
+        9000,
+        prev?.parts.length ? { label: 'Back to my board', run: () => show(prev, id) } : undefined,
+      );
+    // On a fresh start the board you had is still in the autosave (it isn't overwritten until you edit).
+    if (had) offer(previous, previousId);
+    else void loadAutosave().then((saved) => offer(saved, null));
+  }
+
+  /**
+   * "Try it" from the Field Guide: paste the entry's little setup to the right of whatever
+   * is on the board, select it and bring it into view. One undo takes it away again.
+   */
+  function dropTryIt(entry: GuideEntry): void {
+    const frag = tryItBoard(entry);
+    if (!frag) return;
+    doc.leaveAll();
+    ctl.cancel();
+    const board = doc.board;
+    const xs = [...frag.parts.map((p) => p.x), ...frag.notes.map((n) => n.x)];
+    const ys = [...frag.parts.map((p) => p.y), ...frag.notes.map((n) => n.y)];
+    const used = board.parts.length || board.notes.length ? doc.layout.bounds() : null;
+    const dx = (used ? Math.ceil(used.x + used.w) + 6 : 2) - Math.min(...xs);
+    const dy = (used ? Math.floor(used.y) : 2) - Math.min(...ys);
+    const clip = {
+      format: 'silicon-sandbox/clip' as const,
+      items: { parts: frag.parts, wires: frag.wires, notes: frag.notes },
+      chips: frag.chips,
+    };
+    const r = pasteItems(board, clip, dx, dy);
+    if (!r) return;
+    doc.run(r.cmd);
+    doc.seal();
+    doc.selectIds(r.ids);
+    ctl.showWhenReady(r.ids);
+    sfx.play('place');
+    toast(`Added “${entry.title}” to your board. Its note says what to try.`, 'ok', 6000, {
+      label: 'Undo',
+      run: undo,
+    });
+  }
+
+  function restartChallenge(): void {
+    const c = challenges.active;
+    if (!c) return;
+    openInstead(c.starter(), `“${c.title}” is back to how it started.`);
+    doc.dirty = true;
+  }
+
+  function loadBestSolution(): void {
+    const c = challenges.active;
+    const best = c ? challenges.bestBoard(c.id) : null;
+    if (!c || !best) return;
+    openInstead(best, `Opened your best solution to “${c.title}”.`);
+    doc.dirty = true;
   }
 
   async function loadFromRoute(query: Record<string, string>): Promise<void> {
@@ -266,13 +349,43 @@
       }
       toast('That share link is broken or cut short, so it could not be opened.', 'error', 6000);
     }
+    if (query.try) {
+      // Have a board before the address changes (that change runs this again, without "try").
+      if (doc.loads === 0) show((await loadAutosave()) ?? emptyBoard());
+      router.go('#/sandbox', true);
+      const entry = guideEntry(query.try);
+      if (entry?.tryIt) dropTryIt(entry);
+      else toast('That Field Guide page has nothing to try.', 'warn');
+      return;
+    }
+    if (query.challenge) {
+      router.go('#/sandbox', true);
+      const c = challenge(query.challenge);
+      if (c) {
+        challenges.start(c.id);
+        openInstead(
+          c.starter(),
+          `Challenge: “${c.title}”. The bar at the top says what to do: press Check when you're ready.`,
+        );
+        // The challenge bar outlives a reload, so its board must too.
+        doc.dirty = true;
+        return;
+      }
+      toast('That challenge doesn’t exist any more. Here is your board instead.', 'warn');
+    }
     if (query.scenario) {
       router.go('#/sandbox', true);
-      toast('Starter scenarios are on their way. Here is your board instead.', 'info');
+      const s = scenario(query.scenario);
+      if (s) {
+        openInstead(s.build(), `Opened “${s.title}”. The note on the board has ideas to try.`);
+        return;
+      }
+      toast('That scenario doesn’t exist any more. Here is your board instead.', 'warn');
     }
     // No instructions: keep the board in memory, or bring back the autosave.
     if (doc.loads > 0) return;
     const saved = await loadAutosave();
+    if (doc.loads > 0) return; // something else loaded a board meanwhile
     show(saved ?? prebuiltComputer());
   }
 
@@ -314,6 +427,8 @@
     sim.start();
     debug.start();
     analyzer.start();
+    const stopNarrating = narration.start();
+    const stopWatching = watchDiscoveries();
     const hide = () => {
       if (document.visibilityState === 'hidden') void flush();
     };
@@ -334,6 +449,8 @@
       document.removeEventListener('visibilitychange', hide);
       window.removeEventListener('pagehide', hide);
       window.removeEventListener('resize', resize);
+      stopNarrating();
+      stopWatching();
     };
   });
 
@@ -371,6 +488,15 @@
 
   function onKey(e: KeyboardEvent): void {
     if (dialog || chipRequest) return;
+    // While the Field Guide is open, keys belong to it (H closes it again).
+    if (fieldGuide.isOpen) {
+      const inField = !!(e.target as HTMLElement).closest?.('input, textarea');
+      if (!inField && !e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'h') {
+        e.preventDefault();
+        fieldGuide.close();
+      }
+      return;
+    }
     const target = e.target as HTMLElement;
     const typing = !!target.closest?.('input, textarea, select, [contenteditable="true"]');
     const mod = e.ctrlKey || e.metaKey;
@@ -427,6 +553,8 @@
   function dockKey(k: string): boolean {
     if (k === 'e') dock.toggle('code');
     else if (k === 'l') dock.toggle('analyzer');
+    else if (k === 'h') fieldGuide.toggle();
+    else if (k === 'w') narration.toggle();
     else return false;
     sfx.play('select');
     return true;
@@ -502,6 +630,8 @@
     </div>
   {/if}
 
+  <ChallengeBar onrestart={restartChallenge} onloadbest={loadBestSolution} />
+
   <div class="main">
     {#if drawerOpen}
       <div class="side left"><Drawer controller={ctl} onpick={closeOnNarrow} /></div>
@@ -555,6 +685,7 @@
           </div>
         {/if}
         <Caption />
+        <Narration />
         <input
           class="type-sink"
           bind:this={typeSink}
@@ -608,6 +739,17 @@
     onload={() => (ctl.cancel(), (ctl.pendingFit = true), (remix = null))}
   />
   <MicrocodeLab />
+  <Modal open={fieldGuide.isOpen} title="Field Guide" large onclose={() => fieldGuide.close()}>
+    <GuideBrowser
+      id={fieldGuide.id}
+      onnavigate={(id) => fieldGuide.go(id)}
+      onback={fieldGuide.trail.length ? () => fieldGuide.back() : undefined}
+      ontry={(entry) => {
+        fieldGuide.close();
+        dropTryIt(entry);
+      }}
+    />
+  </Modal>
   <Toasts />
 </div>
 
@@ -616,7 +758,8 @@
     height: 100%;
     display: flex;
     flex-direction: column;
-    overflow: hidden;
+    /* clip, not hidden: a hidden box can still be scrolled sideways by focus. */
+    overflow: clip;
   }
   .remix {
     display: flex;

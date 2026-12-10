@@ -39,7 +39,9 @@ in one. Drop parts onto a motherboard, wire them up, flip the power switch and w
 - **Custom chips:** package a group of parts into your own chip, give it a pixel icon and reuse it on any board
   ([how](docs/CUSTOM_CHIPS.md)).
 - **Share builds** as a link and remix other people's.
-- **Optional learning layers:** Field Guide, starter scenarios, challenges, live narration, discoveries.
+- **Optional learning layers** ([how they work](docs/LEARNING.md)): a 95-entry Field Guide where almost every page drops
+  a working example on your board, 14 starter scenarios, 8 challenges with automatic checkers and personal bests,
+  “What's happening?” live narration of the running machine, and 35 discoveries to stumble on.
 - **Chiptune sound effects, a CRT mode and palette themes.**
 
 ## Tech stack
@@ -118,7 +120,7 @@ Default memory map: ROM `00–7F`, RAM `80–EF`, memory-mapped devices `F0–FF
 - [x] Phase 4: running and visualising (worker, stepping, packets, rewind)
 - [x] Phase 5: zoom levels, logic gates, custom chips
 - [x] Phase 6: tinkering tools, Microcode Lab, code editor, example programs
-- [ ] Phase 7: Field Guide, scenarios, challenges, narration, discoveries
+- [x] Phase 7: Field Guide, scenarios, challenges, narration, discoveries
 - [ ] Phase 8: sound, CRT, accessibility, mobile, polish
 
 ## Contributing

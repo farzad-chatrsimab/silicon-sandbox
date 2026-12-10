@@ -8,8 +8,10 @@
     onclose: () => void;
     children: Snippet;
     wide?: boolean;
+    /** A big window whose content does its own scrolling (the Field Guide). */
+    large?: boolean;
   }
-  let { open, title, onclose, children, wide = false }: Props = $props();
+  let { open, title, onclose, children, wide = false, large = false }: Props = $props();
 
   let dialog: HTMLDialogElement;
 
@@ -23,6 +25,7 @@
 <dialog
   bind:this={dialog}
   class:wide
+  class:large
   aria-label={title}
   {onclose}
   onclick={(e) => {
@@ -37,7 +40,7 @@
           <Icon name="close" size={24} />
         </button>
       </header>
-      <div class="body scroll">{@render children()}</div>
+      <div class="body" class:scroll={!large}>{@render children()}</div>
     </div>
   {/if}
 </dialog>
@@ -53,6 +56,18 @@
   }
   dialog.wide {
     width: min(820px, calc(100vw - 24px));
+  }
+  dialog.large {
+    width: min(1120px, calc(100vw - 24px));
+    height: min(900px, calc(100dvh - 48px));
+  }
+  dialog.large .frame {
+    height: 100%;
+  }
+  dialog.large .body {
+    flex: 1;
+    padding: 0;
+    overflow: hidden;
   }
   dialog::backdrop {
     background: rgb(0 0 0 / 0.6);

@@ -51,7 +51,7 @@ export class Camera {
   }
 
   /** Show `bounds` in a `w`×`h` viewport, as big as possible (never above 32 px/cell). */
-  fit(bounds: Rect | null, w: number, h: number, pad = 2): void {
+  fit(bounds: Rect | null, w: number, h: number, pad = 2, maxZoom = 32): void {
     if (!bounds || w <= 0 || h <= 0) {
       this.zoom = DEFAULT_ZOOM;
       this.x = -w / 2 / this.zoom;
@@ -60,7 +60,7 @@ export class Camera {
     }
     const bw = bounds.w + pad * 2;
     const bh = bounds.h + pad * 2;
-    const ideal = Math.min(w / bw, h / bh, 32);
+    const ideal = Math.min(w / bw, h / bh, maxZoom);
     let zoom = ZOOM_STEPS[0]!;
     for (const z of ZOOM_STEPS) if (z <= ideal) zoom = z;
     this.zoom = zoom;

@@ -153,6 +153,8 @@ export class BoardController {
   onFrame: (() => void) | null = null;
   /** Fit the board to the view as soon as the canvas knows its size. */
   pendingFit = true;
+  /** Items to show once the canvas has a size (set by `showWhenReady`). */
+  private pendingShow: { parts: string[]; notes: string[] } | null = null;
 
   private mode: Mode = { kind: 'idle' };
   private pointers = new Map<number, PointerInfo>();
@@ -1123,6 +1125,38 @@ export class BoardController {
 
   fit(): void {
     this.camera.fit(this.layout.bounds(), this.width, this.height);
+    this.redraw();
+  }
+
+  /**
+   * Zoom to a group of parts and notes (something just added, like a Field Guide setup)
+   * and flash it. Waits for the canvas if it isn't on screen yet.
+   */
+  showWhenReady(ids: { parts: string[]; notes: string[] }): void {
+    if (this.width > 0 && this.height > 0 && !this.pendingFit) this.showGroup(ids);
+    else this.pendingShow = ids;
+  }
+
+  /** The canvas is ready (and fitted): show anything that was waiting for it. */
+  flushFocus(): void {
+    const ids = this.pendingShow;
+    this.pendingShow = null;
+    if (ids) this.showGroup(ids);
+  }
+
+  private showGroup(ids: { parts: string[]; notes: string[] }): void {
+    const notes = new Set(ids.notes);
+    const rects: Rect[] = [
+      ...ids.parts.map((id) => this.layout.parts.get(id)?.rect).filter((r): r is Rect => !!r),
+      ...doc.target.notes.filter((n) => notes.has(n.id)),
+    ];
+    if (!rects.length) return;
+    const x0 = Math.min(...rects.map((r) => r.x));
+    const y0 = Math.min(...rects.map((r) => r.y));
+    const x1 = Math.max(...rects.map((r) => r.x + r.w));
+    const y1 = Math.max(...rects.map((r) => r.y + r.h));
+    this.camera.fit({ x: x0, y: y0, w: x1 - x0, h: y1 - y0 }, this.width, this.height, 3, DEFAULT_ZOOM);
+    this.setOverlay({ flash: { ids: new Set(ids.parts), until: performance.now() + 1500 } });
     this.redraw();
   }
 

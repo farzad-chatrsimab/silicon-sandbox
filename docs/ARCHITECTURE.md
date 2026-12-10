@@ -39,6 +39,9 @@ The engine never touches the DOM, so the same code runs in the worker, in unit t
 | `src/ui/state/`                            | The edited board (`doc`), undoable commands, edits, custom chips, My chips, zoom levels, saving, sharing     |
 | `src/ui/sandbox/`                          | The sandbox screen: canvas, parts drawer, inspector, top bar, tool dock, Microcode Lab, close-ups            |
 | `src/ui/code/`                             | The CodeMirror assembly mode: highlighting, machine-code gutter, lint, breakpoints, current line             |
+| `src/content/`                             | Field Guide entries and their text format, scenarios, challenges and their checkers, discoveries             |
+| `src/ui/guide/`, `src/ui/challenges/`      | The Field Guide browser and the Challenges page (with the discoveries collection)                            |
+| `src/ui/narrate/`, `src/ui/discover/`      | "What's happening?" narration and discovery spotting: pure TypeScript fed by the frames                      |
 | `src/ui/`                                  | Other screens: boot screen, start menu, settings                                                             |
 | `src/boards/`, `src/programs/`             | Prebuilt boards and the example assembly programs they run                                                   |
 | `src/styles/`, `src/assets/`, `src/audio/` | Palette, pixel font and icons, chiptune sound effects                                                        |
@@ -280,8 +283,13 @@ a fault that fires a million times a second costs almost nothing.
   buffer and its gaps, stuck and flipped bits) and every example program run on the
   prebuilt computer, plus a Microcode Lab round trip: an invented instruction assembles
   and runs, and a broken one fails the way it should.
+  Phase 7 adds the learning layers: every Field Guide link and Try it setup, every scenario
+  board, each challenge solved (and failed in the ways people fail it, with the right
+  message), the narrator's sentences for real running machines, and discovery spotting
+  from real frames and board edits.
 - **End-to-end tests** (Playwright) click through the app in a real browser: boot, settings,
-  and the tools (assemble and load an example, stop at a breakpoint, record the CPU buses,
-  stick and repair a wire, open the Microcode Lab).
+  the tools (assemble and load an example, stop at a breakpoint, record the CPU buses,
+  stick and repair a wire, open the Microcode Lab) and the learning layers (a Field Guide
+  Try it, a challenge check, narration, a discovery).
 - `npm run lint`, `npm run check` (svelte-check and `tsc`) and `npm run build` run in CI on
   every push.

@@ -13,6 +13,8 @@ export interface SettingsData {
   theme: ThemeId;
   showBoot: boolean;
   narration: boolean;
+  /** Pop up a badge when you discover something new. */
+  discoveries: boolean;
   minimap: boolean;
   snap: boolean;
   packets: boolean;
@@ -28,6 +30,7 @@ export const DEFAULT_SETTINGS: SettingsData = {
   theme: 'classic',
   showBoot: true,
   narration: false,
+  discoveries: true,
   minimap: true,
   snap: true,
   packets: true,
@@ -44,7 +47,9 @@ export function sanitizeSettings(raw: unknown): SettingsData {
   const bool = (k: keyof SettingsData) => {
     if (typeof r[k] === 'boolean') (out as unknown as Record<string, unknown>)[k] = r[k];
   };
-  (['sound', 'crt', 'showBoot', 'narration', 'minimap', 'snap', 'packets'] as const).forEach(bool);
+  (['sound', 'crt', 'showBoot', 'narration', 'discoveries', 'minimap', 'snap', 'packets'] as const).forEach(
+    bool,
+  );
   if (typeof r.volume === 'number' && Number.isFinite(r.volume)) {
     out.volume = Math.min(1, Math.max(0, r.volume));
   }

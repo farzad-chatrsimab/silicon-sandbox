@@ -8,8 +8,10 @@
     subtitle?: string;
     children: Snippet;
     actions?: Snippet;
+    /** The content fills the page and scrolls by itself (no padding). */
+    fill?: boolean;
   }
-  let { title, subtitle, children, actions }: Props = $props();
+  let { title, subtitle, children, actions, fill = false }: Props = $props();
 </script>
 
 <div class="page">
@@ -27,7 +29,7 @@
       <a class="btn" href={href('sandbox')}><Icon name="chip" size={24} /> Sandbox</a>
     </div>
   </header>
-  <main class="content scroll">
+  <main class="content" class:scroll={!fill} class:fill>
     {@render children()}
   </main>
 </div>
@@ -75,6 +77,12 @@
     max-width: 1100px;
     width: 100%;
     margin: 0 auto;
+  }
+  .content.fill {
+    padding: 0;
+    max-width: none;
+    min-height: 0;
+    overflow: hidden;
   }
   @media (max-width: 600px) {
     .back {

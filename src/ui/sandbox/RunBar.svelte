@@ -3,6 +3,8 @@
   import Icon from '../components/Icon.svelte';
   import { fmtHz } from '../format';
   import { doc } from '../state/doc.svelte';
+  import { narration } from '../state/narration.svelte';
+  import { settings } from '../state/settings.svelte';
   import { sim } from '../state/sim.svelte';
 
   /** 1e-8 is slow enough to watch single gates switch (one gate delay ≈ a fifth of a second). */
@@ -124,6 +126,16 @@
       <Icon name="power" size={24} />
     </button>
   </div>
+
+  <button
+    class="btn btn-ghost btn-icon toggle"
+    aria-pressed={settings.data.narration}
+    onclick={() => narration.toggle()}
+    title="What’s happening? Explains in plain words what the machine is doing while it runs (W)"
+    aria-label="What’s happening?"
+  >
+    <Icon name="talk" size={24} />
+  </button>
 
   <label class="timeline" title="Rewind: drag back through the last minute of the machine's life">
     <span class="sr-only">Timeline</span>
