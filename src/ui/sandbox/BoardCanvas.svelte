@@ -11,7 +11,14 @@
   import { onPaletteChange } from '../../styles/tokens';
   import type { BoardController } from '../board/controller.svelte';
   import { PacketAnimator } from '../board/packets';
-  import { netLooks, render, type NetLevel, type NetLooks, type ProbeMark } from '../board/render';
+  import {
+    netLooks,
+    render,
+    type NetLevel,
+    type NetLooks,
+    type Overlay,
+    type ProbeMark,
+  } from '../board/render';
   import { doc } from '../state/doc.svelte';
   import { settings } from '../state/settings.svelte';
 
@@ -99,6 +106,12 @@
     return out;
   });
 
+  // The board's parts aren't reactive themselves: every edit bumps the version.
+  const empty = $derived.by(() => {
+    void doc.version;
+    return doc.target.parts.length === 0;
+  });
+
   // A design with no copy on the board has no live levels to show.
   const shownLevels = $derived(inside && !inside.prefix ? undefined : levels);
 
@@ -120,6 +133,13 @@
     if (!raf && typeof requestAnimationFrame !== 'undefined') raf = requestAnimationFrame(frame);
   }
 
+  /** The controller's overlay, plus moving bus packets and a keyboard wire's first pin. */
+  function withExtras(o: Overlay, moving: Overlay['packets'] | null): Overlay {
+    const anchorPort = ctl.keyWireAnchor();
+    if (!moving?.length && !anchorPort) return o;
+    return { ...o, ...(moving?.length ? { packets: moving } : {}), anchorPort };
+  }
+
   function frame(): void {
     raf = 0;
     if (!ctx || ctl.width <= 0 || ctl.height <= 0) return;
@@ -136,7 +156,7 @@
       badges,
       views: shownViews,
       levels: shownLevels,
-      overlay: moving?.length ? { ...ctl.overlay, packets: moving } : ctl.overlay,
+      overlay: withExtras(ctl.overlay, moving),
       time: now,
       minimap: settings.data.minimap && doc.target.parts.length > 0,
       probes,
@@ -269,8 +289,13 @@
 
   function down(e: PointerEvent): void {
     canvas.focus({ preventScroll: true });
-    if (e.pointerType !== 'mouse') canvas.setPointerCapture?.(e.pointerId);
-    else if (e.button === 0) canvas.setPointerCapture?.(e.pointerId);
+    if (e.pointerType !== 'mouse' || e.button === 0) {
+      try {
+        canvas.setPointerCapture(e.pointerId);
+      } catch {
+        // The pointer already went away (a very quick tap): nothing to capture.
+      }
+    }
     ctl.pointerDown(e);
   }
 
@@ -294,7 +319,7 @@
     bind:this={canvas}
     tabindex="0"
     role="application"
-    aria-label="Circuit board. Drag parts from the drawer, drag between pins to wire them. Arrow keys move the selection, [ and ] visit each part, Delete removes."
+    aria-label="Circuit board. Drag parts from the drawer, drag between pins to wire them. Arrow keys move the selection, [ and ] visit each part, Enter opens its settings and pins (where wires can be made from the keyboard), Delete removes."
     aria-describedby="board-status"
     style:cursor={ctl.cursor}
     onpointerdown={down}
@@ -310,12 +335,12 @@
       {ctl.tip.text}
     </div>
   {/if}
-  {#if doc.target.parts.length === 0 && !ctl.placing && doc.scope.length}
+  {#if empty && !ctl.placing && doc.scope.length}
     <div class="empty" aria-hidden="true">
       <p class="big">An empty chip</p>
       <p>Build its insides here: drag in gates, and <b>Chip pins</b> for its inputs and outputs.</p>
     </div>
-  {:else if doc.target.parts.length === 0 && !ctl.placing}
+  {:else if empty && !ctl.placing}
     <div class="empty" aria-hidden="true">
       <p class="big">An empty board</p>
       <p>

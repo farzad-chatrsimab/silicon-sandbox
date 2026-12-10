@@ -162,6 +162,8 @@ canvas,
   --btn-bg: var(--ui-panel-hi);
   --btn-fg: var(--ui-text);
   --btn-edge: var(--c0);
+  /* Links styled as buttons look like buttons. */
+  text-decoration: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -205,7 +207,8 @@ canvas,
 }
 .btn-danger {
   --btn-bg: var(--ui-danger);
-  --btn-fg: var(--c5);
+  /* Dark text: light text on red is unreadable in the brighter palettes. */
+  --btn-fg: var(--c0);
 }
 .btn-ok {
   --btn-bg: var(--ui-ok);
@@ -324,10 +327,38 @@ kbd {
   inset: 0;
   z-index: 9999;
   pointer-events: none;
+  overflow: hidden;
   background:
     repeating-linear-gradient(to bottom, rgb(0 0 0 / 0.16) 0 1px, transparent 1px 3px),
+    /* The phosphor stripes of an aperture grille: red, green, blue. */
+    repeating-linear-gradient(
+        to right,
+        rgb(255 70 70 / 0.04) 0 1px,
+        rgb(70 255 70 / 0.04) 1px 2px,
+        rgb(70 70 255 / 0.04) 2px 3px
+      ),
     radial-gradient(ellipse at center, transparent 62%, rgb(0 0 0 / 0.38) 100%);
   mix-blend-mode: multiply;
+}
+/* A faint band rolling down the screen, like a tube's refresh drifting past a camera. */
+.crt-overlay::before {
+  content: '';
+  display: none;
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -20%;
+  height: 20%;
+  background: linear-gradient(to bottom, transparent, rgb(0 0 0 / 0.06) 50%, transparent);
+}
+html.crt:not(.reduce-motion) .crt-overlay::before {
+  display: block;
+  animation: crt-roll 11s linear infinite;
+}
+@keyframes crt-roll {
+  to {
+    transform: translateY(600%);
+  }
 }
 .crt-overlay::after {
   content: '';

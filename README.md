@@ -20,8 +20,10 @@ Silicon Sandbox is an open-ended, 8-bit retro playground where you build, break 
 understand how they work. It is not a course and it has no levels: it is a construction toy and a circuit simulator
 in one. Drop parts onto a motherboard, wire them up, flip the power switch and watch what happens.
 
-<!-- Screenshot / GIF placeholder: replace with a capture of the prebuilt computer running. -->
-<p align="center"><em>[ screenshot coming soon ]</em></p>
+<p align="center">
+  <img src="docs/screenshot.png" width="900"
+    alt="The prebuilt computer running: the CPU, memory and devices wired on a green motherboard, the CPU's live registers in the Inspector, and its assembly program in the code editor below.">
+</p>
 
 ## Features
 
@@ -42,7 +44,13 @@ in one. Drop parts onto a motherboard, wire them up, flip the power switch and w
 - **Optional learning layers** ([how they work](docs/LEARNING.md)): a 95-entry Field Guide where almost every page drops
   a working example on your board, 14 starter scenarios, 8 challenges with automatic checkers and personal bests,
   “What's happening?” live narration of the running machine, and 35 discoveries to stumble on.
-- **Chiptune sound effects, a CRT mode and palette themes.**
+- **Chiptune sound** for every click, wire and short circuit, a Sound Chip your programs can play tunes on, a
+  ticking slow clock, a CRT mode and five palette themes.
+- **Accessible:** every part can be placed, wired, inspected and run from the keyboard, with pixel-style focus rings,
+  labelled controls, a reduced-motion setting (it follows your system by default) and contrast-checked themes.
+- **Works on tablets** (touch, drag and pinch to zoom). Phones get a friendly heads-up and can still look around.
+- **Quick to load:** the start menu needs about 35 kB of compressed JavaScript; the sandbox, the guide and the code
+  editor arrive when you first open them.
 
 ## Tech stack
 
@@ -121,7 +129,14 @@ Default memory map: ROM `00–7F`, RAM `80–EF`, memory-mapped devices `F0–FF
 - [x] Phase 5: zoom levels, logic gates, custom chips
 - [x] Phase 6: tinkering tools, Microcode Lab, code editor, example programs
 - [x] Phase 7: Field Guide, scenarios, challenges, narration, discoveries
-- [ ] Phase 8: sound, CRT, accessibility, mobile, polish
+- [x] Phase 8: sound, CRT, accessibility, mobile, polish
+
+Ideas for later (contributions welcome):
+
+- [ ] A step-by-step tutorial mode for complete beginners
+- [ ] More example programs and challenges (a tiny music tracker, a snake game)
+- [ ] Printable schematics: export a board as an SVG diagram
+- [ ] Translations
 
 ## Contributing
 

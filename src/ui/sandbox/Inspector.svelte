@@ -109,7 +109,13 @@
 
   $effect(() => {
     if (!focusToken) return;
-    void tick().then(() => root?.querySelector<HTMLElement>('[data-autofocus]')?.focus());
+    // Making a wire from the keyboard: straight to the first pin to connect.
+    void tick().then(() =>
+      (
+        root?.querySelector<HTMLElement>('[data-wire-target]') ??
+        root?.querySelector<HTMLElement>('[data-autofocus]')
+      )?.focus(),
+    );
   });
 
   // ------------------------------------------------------------ part edits
@@ -682,15 +688,52 @@
     {/if}
 
     {#if ports.length}
+      {@const wiring = ctl.keyWire}
+      {@const partName = part.label || part.def?.name || part.type}
       <section>
         <h3>Pins</h3>
+        {#if wiring}
+          <p class="small wiring">
+            Wiring from <b>{wiring.name}</b>.
+            {wiring.part === part.id
+              ? 'Now pick another part: click it, or press [ or ] on the board, then Enter.'
+              : 'Press the plug next to a pin to connect it.'}
+            <button class="btn btn-sm btn-ghost" onclick={() => ctl.cancelKeyWire()}>Cancel</button>
+          </p>
+        {/if}
         <ul class="pins">
-          {#each ports as p (p.id)}
-            <li class:open={!p.wires}>
+          {#each ports as p, i (p.id)}
+            {@const pin = `${partName} · ${p.label ?? p.id}`}
+            {@const from = wiring?.part === part.id && wiring.port === p.id}
+            <li class:open={!p.wires} class:from>
               <span class="kind k-{p.kind}">{p.kind}</span>
               <span class="pid mono">{p.label ?? p.id}</span>
               <span class="pdoc">{p.doc ?? ''}</span>
               <span class="pw muted">{p.wires ? `${p.wires}×` : '—'}</span>
+              <!-- One button per pin that changes job, so keyboard focus stays put. -->
+              <button
+                class="wbtn"
+                class:from
+                class:go={wiring && !from}
+                data-wire-target={wiring && wiring.part !== part.id && i === 0 ? '' : undefined}
+                aria-label={from
+                  ? `Cancel the wire from ${pin}`
+                  : wiring
+                    ? `Connect ${wiring.name} to ${pin}`
+                    : `Start a wire from ${pin}`}
+                title={from
+                  ? 'Cancel this wire'
+                  : wiring
+                    ? 'Connect the wire here'
+                    : 'Start a wire from this pin'}
+                onclick={() => {
+                  if (from) ctl.cancelKeyWire();
+                  else if (wiring) ctl.finishKeyWire(part.id, p.id);
+                  else ctl.beginKeyWire(part.id, p.id, pin);
+                }}
+              >
+                <Icon name={wiring && !from ? 'plus' : 'wire'} size={12} />
+              </button>
             </li>
           {/each}
         </ul>
@@ -949,7 +992,8 @@
         <li><kbd>Del</kbd> delete · <kbd>Esc</kbd> cancel</li>
         <li><kbd>Space</kbd>+drag or middle-drag: pan</li>
         <li><kbd>+</kbd> <kbd>−</kbd> zoom · <kbd>F</kbd> fit · <kbd>N</kbd> note</li>
-        <li><kbd>[</kbd> <kbd>]</kbd> visit parts one by one</li>
+        <li><kbd>[</kbd> <kbd>]</kbd> visit parts one by one · <kbd>Enter</kbd> its settings and pins</li>
+        <li>No mouse? Wire from a pin's plug button in the Inspector</li>
         <li>Double-click a chip, CPU or memory to look inside · <kbd>Esc</kbd> back out</li>
         <li><kbd>Ctrl</kbd>+<kbd>G</kbd> make a chip from the selection</li>
         <li><kbd>P</kbd> probe a wire · <kbd>K</kbd> cut a wire</li>
@@ -1148,9 +1192,45 @@
   }
   .pins li {
     display: grid;
-    grid-template-columns: 44px 34px 1fr auto;
+    grid-template-columns: 44px 34px 1fr auto auto;
     gap: 6px;
     align-items: baseline;
+  }
+  .pins li.from {
+    outline: 2px solid var(--ui-ok);
+    outline-offset: 1px;
+  }
+  .wbtn {
+    align-self: center;
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 20px;
+    padding: 0;
+    color: var(--ui-text-dim);
+    background: var(--ui-panel-hi);
+    border: 2px solid var(--ui-border);
+    cursor: pointer;
+  }
+  .wbtn:hover {
+    color: var(--ui-text);
+    border-color: var(--ui-text-dim);
+  }
+  .wbtn.from {
+    color: var(--c0);
+    background: var(--ui-ok);
+    border-color: var(--ui-ok);
+  }
+  .wbtn.go {
+    color: var(--c0);
+    background: var(--ui-accent);
+    border-color: var(--ui-accent);
+  }
+  .wiring {
+    margin: 0 0 6px;
+    padding: 4px 6px;
+    border-left: 3px solid var(--ui-ok);
+    background: var(--ui-panel-hi);
   }
   .pins li.open .pid {
     color: var(--ui-text-dim);

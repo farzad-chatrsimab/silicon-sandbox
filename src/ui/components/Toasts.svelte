@@ -19,7 +19,7 @@
       </span>
       {#if t.action}
         <button
-          class="act"
+          class="act btn btn-sm"
           onclick={() => {
             t.action?.run();
             toasts.dismiss(t.id);
@@ -109,8 +109,8 @@
   }
   .act {
     margin-left: auto;
-    padding: 2px 8px;
-    font-size: 16px;
+    flex-shrink: 0;
+    align-self: center;
   }
   .x {
     background: none;

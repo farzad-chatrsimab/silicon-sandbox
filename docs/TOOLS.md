@@ -125,3 +125,20 @@ interrupt sequence and every instruction with its cycle count.
 
 The microcode is saved inside the CPU part, so it travels with the board and share links.
 See [the instruction set](ISA.md) for the signals and the default instructions.
+
+## Without a mouse
+
+Everything in the sandbox works from the keyboard:
+
+- **Add a part:** type its name in the drawer's search box (**Find a part…**) and press
+  <kbd>Enter</kbd> to put the best match in the middle of the view.
+- **Pick a part:** <kbd>[</kbd> and <kbd>]</kbd> visit the parts one by one; the arrow keys
+  move the selection (hold <kbd>Shift</kbd> for bigger steps) and <kbd>Delete</kbd> removes it.
+- **Change it:** <kbd>Enter</kbd> moves into the Inspector, with the part's settings and pins.
+- **Wire it:** every pin in the Inspector has a plug button. Press it to start a wire (the pin
+  is marked on the board), pick another part with <kbd>[</kbd> or <kbd>]</kbd>, press
+  <kbd>Enter</kbd>, and press the plug of the pin to connect. <kbd>Esc</kbd> cancels.
+- **Run it:** <kbd>R</kbd> runs and pauses, <kbd>S</kbd> steps, <kbd>M</kbd> micro-steps,
+  <kbd>B</kbd> steps back. <kbd>P</kbd> and <kbd>K</kbd> pick up the probe and the scissors,
+  <kbd>E</kbd> <kbd>L</kbd> <kbd>H</kbd> <kbd>W</kbd> open the code editor, the analyzer, the
+  Field Guide and "What's happening?". These work wherever the focus is, except while typing.

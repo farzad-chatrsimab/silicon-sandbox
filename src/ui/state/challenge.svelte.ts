@@ -116,6 +116,12 @@ class ChallengeSession {
     return Object.keys(this.bests).length;
   }
 
+  /** Forget every personal best (and the solutions kept with them). */
+  forgetBests(): void {
+    this.bests = {};
+    write(BESTS_KEY, null);
+  }
+
   start(id: string): void {
     this.activeId = id;
     this.result = null;

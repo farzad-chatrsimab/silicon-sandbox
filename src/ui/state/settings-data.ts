@@ -6,6 +6,8 @@ export type MotionPref = 'system' | 'reduce' | 'full';
 /** Everything the user can change in Settings. Persisted in localStorage. */
 export interface SettingsData {
   sound: boolean;
+  /** Tick along with slow clocks while the machine runs. */
+  clockTicks: boolean;
   volume: number;
   crt: boolean;
   motion: MotionPref;
@@ -23,6 +25,7 @@ export interface SettingsData {
 
 export const DEFAULT_SETTINGS: SettingsData = {
   sound: true,
+  clockTicks: true,
   volume: 0.6,
   crt: true,
   motion: 'system',
@@ -47,9 +50,19 @@ export function sanitizeSettings(raw: unknown): SettingsData {
   const bool = (k: keyof SettingsData) => {
     if (typeof r[k] === 'boolean') (out as unknown as Record<string, unknown>)[k] = r[k];
   };
-  (['sound', 'crt', 'showBoot', 'narration', 'discoveries', 'minimap', 'snap', 'packets'] as const).forEach(
-    bool,
-  );
+  (
+    [
+      'sound',
+      'clockTicks',
+      'crt',
+      'showBoot',
+      'narration',
+      'discoveries',
+      'minimap',
+      'snap',
+      'packets',
+    ] as const
+  ).forEach(bool);
   if (typeof r.volume === 'number' && Number.isFinite(r.volume)) {
     out.volume = Math.min(1, Math.max(0, r.volume));
   }

@@ -23,6 +23,25 @@ describe('palette', () => {
     }
   });
 
+  it('keeps coloured messages readable on the background and panels in every theme', () => {
+    // Errors, warnings, info and success text, and the accent colour, on both backdrops.
+    const ink = [SLOT.BONE, SLOT.FOG, SLOT.AMBER, SLOT.LIME, SLOT.BRICK, SLOT.SKY, SLOT.COPPER];
+    for (const id of THEME_IDS) {
+      const c = THEMES[id].colors;
+      for (const fg of ink)
+        for (const bg of [SLOT.VOID, SLOT.INK])
+          expect(contrastRatio(c[fg]!, c[bg]!), `${id}: c${fg} on c${bg}`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it('keeps dark button text readable on every coloured button', () => {
+    for (const id of THEME_IDS) {
+      const c = THEMES[id].colors;
+      for (const fill of [SLOT.AMBER, SLOT.LIME, SLOT.BRICK, SLOT.SKY, SLOT.FOG])
+        expect(contrastRatio(c[SLOT.VOID]!, c[fill]!), `${id}: c0 on c${fill}`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
   it('exposes CSS variables for slots, UI roles and signals', () => {
     const vars = cssVariables(THEMES.classic.colors);
     expect(vars['--c0']).toBe(THEMES.classic.colors[0]);

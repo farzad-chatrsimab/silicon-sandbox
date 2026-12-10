@@ -180,6 +180,10 @@
     overflow-x: auto;
     scrollbar-width: none;
   }
+  /* Only the timeline gives up room; on a phone the bar scrolls sideways instead. */
+  .runbar > :not(.timeline) {
+    flex-shrink: 0;
+  }
   .group {
     display: flex;
     gap: 2px;
@@ -228,13 +232,18 @@
   .rate.warn {
     color: var(--ui-warn);
   }
-  @media (max-width: 700px) {
-    .rate,
+  @media (max-width: 900px) {
     .wide-only {
       display: none;
     }
-    .run {
+    .run,
+    .time {
       min-width: 0;
+    }
+  }
+  @media (max-width: 700px) {
+    .rate {
+      display: none;
     }
   }
 </style>

@@ -83,6 +83,8 @@ export interface ControllerHooks {
   inspect?(partId: string): void;
   /** Double-click on a note. */
   editNote?(noteId: string): void;
+  /** Enter on the board with something selected: move the keyboard into the Inspector. */
+  focusInspector?(): void;
   /** Esc with nothing to cancel or deselect: go up a zoom level. Return true if it did. */
   back?(): boolean;
   /** The probe tool touched a wire (or a pin) at `at`: pin a readout to `part:port` there. */
@@ -721,6 +723,78 @@ export class BoardController {
 
   // ---------------------------------------------------------------- wires
 
+  /**
+   * A wire being made without a mouse: started from a pin in the Inspector, finished by
+   * picking a pin of another part there. Its first pin stays marked on the board.
+   */
+  keyWire = $state<{ part: string; port: string; name: string } | null>(null);
+
+  private portLayout(part: string, port: string): PortLayout | null {
+    return this.layout.parts.get(part)?.ports.find((q) => q.def.id === port) ?? null;
+  }
+
+  beginKeyWire(part: string, port: string, name: string): void {
+    const at = this.portLayout(part, port);
+    if (!at) return;
+    this.keyWire = { part, port, name };
+    this.status = `Wiring from ${name}: pick another part (click it, or [ and ]), press Enter, then choose a pin. Esc cancels.`;
+    this.redraw();
+    sfx.play('select');
+    // Back to the board, where [ and ] pick the other part.
+    this.canvas?.focus();
+  }
+
+  /** Where the keyboard wire's first pin is now (null when it isn't on the level shown). */
+  keyWireAnchor(): PortLayout | null {
+    return this.keyWire ? this.portLayout(this.keyWire.part, this.keyWire.port) : null;
+  }
+
+  /** Connect the keyboard wire's first pin to this one. Returns true if a wire was made. */
+  finishKeyWire(part: string, port: string): boolean {
+    const from = this.keyWire;
+    if (!from) return false;
+    const a = this.portLayout(from.part, from.port);
+    const b = this.portLayout(part, port);
+    if (!a || !b) {
+      // The first pin's part went away (deleted, or the view moved into a chip).
+      this.cancelKeyWire();
+      return false;
+    }
+    const r = connect(doc.target, { part: from.part, port: from.port }, { part, port });
+    if (!r) {
+      toast(
+        from.part === part && from.port === port
+          ? 'A wire needs two different pins.'
+          : 'Those two pins are already connected.',
+        'info',
+      );
+      return false;
+    }
+    doc.run(r.cmd);
+    doc.seal();
+    if (!compatible(a, b))
+      toast(
+        'Those pins carry different kinds of signal. The board will explain what goes wrong.',
+        'warn',
+        5000,
+      );
+    sfx.play('connect');
+    this.endKeyWire();
+    return true;
+  }
+
+  cancelKeyWire(): void {
+    if (!this.keyWire) return;
+    this.endKeyWire();
+    sfx.play('undo');
+  }
+
+  private endKeyWire(): void {
+    this.keyWire = null;
+    if (this.mode.kind === 'idle') this.status = '';
+    this.redraw();
+  }
+
   private startWire(from: PortLayout, cursor: Pt, sticky: boolean): void {
     this.mode = { kind: 'wire', from, bends: [], cursor, sticky, moved: false };
     this.wiring = true;
@@ -1004,6 +1078,7 @@ export class BoardController {
     }
     if (key === 'Escape') {
       if (this.mode.kind !== 'idle') this.cancel();
+      else if (this.keyWire) this.cancelKeyWire();
       else if (this.tool !== 'select') this.setTool('select');
       else if (selectionSize(doc.selection)) doc.clearSelection();
       else return this.hooks.back?.() ?? false;
@@ -1029,6 +1104,10 @@ export class BoardController {
       return false;
     }
     switch (key) {
+      case 'Enter':
+        if (!selectionSize(doc.selection)) return false;
+        this.hooks.focusInspector?.();
+        return true;
       case 'Delete':
       case 'Backspace':
         this.deleteSelection();
@@ -1189,10 +1268,11 @@ export class BoardController {
     if (!selectionSize(s)) return;
     const cmd = remove(doc.target, ids(s));
     if (!cmd) return;
+    const onlyWires = !s.parts.size && !s.notes.size;
     doc.run(label === 'Delete' ? cmd : Object.assign(cmd, { label }));
     doc.seal();
     doc.clearSelection();
-    sfx.play('remove');
+    sfx.play(onlyWires ? 'disconnect' : 'remove');
   }
 
   copy(): boolean {

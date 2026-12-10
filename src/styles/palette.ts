@@ -61,7 +61,7 @@ export const THEMES: Record<ThemeId, Theme> = {
       '#8fe04a', // LIME
       '#ffb52e', // AMBER
       '#d4782f', // COPPER
-      '#e0383e', // BRICK
+      '#f0484e', // BRICK
       '#44a8f2', // SKY
       '#3446b0', // INDIGO
       '#d24bd0', // MAGENTA

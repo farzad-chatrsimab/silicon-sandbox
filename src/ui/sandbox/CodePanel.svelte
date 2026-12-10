@@ -5,14 +5,11 @@
    * so instructions invented in the Microcode Lab work at once. While the machine runs
    * (or steps) the line being executed lights up; click the gutter for breakpoints.
    */
-  import { setDiagnostics, type Diagnostic as CmDiagnostic } from '@codemirror/lint';
-  import { EditorState } from '@codemirror/state';
-  import { EditorView } from '@codemirror/view';
   import { untrack } from 'svelte';
   import { sfx } from '../../audio/sfx';
   import { assemble, decodeHex, disassemble, encodeHex, PART_DEFS, type AsmResult } from '../../engine';
   import { EXAMPLES } from '../../programs';
-  import { asmExtensions, setBreakLines, setListing, setPcLine } from '../code/asm';
+  import type { AsmEditor, AsmEditorHooks } from '../code/editor';
   import Icon from '../components/Icon.svelte';
   import { fmt, hex2 } from '../format';
   import { code } from '../state/code.svelte';
@@ -93,31 +90,36 @@
   // ------------------------------------------------------------ the editor
 
   let host: HTMLDivElement;
-  let view = $state.raw<EditorView | null>(null);
+  /** The editor (CodeMirror) arrives a moment after the panel: it is loaded on first use. */
+  let view = $state.raw<AsmEditor | null>(null);
 
-  function makeState(doc0: string): EditorState {
-    return EditorState.create({
-      doc: doc0,
-      extensions: asmExtensions({
-        doc: doc0,
-        completions: {
-          microcode: () => sim.microcode(debug.cpu),
-          symbols: () => (result?.labels ?? []).map((l) => ({ name: l.name, value: l.addr, label: true })),
-        },
-        onToggleBreak: toggleBreak,
-        onChange: (t) => {
-          text = t;
-          if (target) code.keep(target.id, t === target.source ? null : t);
-        },
-      }),
-    });
-  }
+  const hooks: AsmEditorHooks = {
+    completions: {
+      microcode: () => sim.microcode(debug.cpu),
+      symbols: () => (result?.labels ?? []).map((l) => ({ name: l.name, value: l.addr, label: true })),
+    },
+    onToggleBreak: (line) => toggleBreak(line),
+    onChange: (t) => {
+      text = t;
+      if (target) code.keep(target.id, t === target.source ? null : t);
+    },
+  };
 
   $effect(() => {
-    const v = new EditorView({ state: untrack(() => makeState(text)), parent: host });
-    view = v;
+    let gone = false;
+    let made: AsmEditor | null = null;
+    void import('../code/editor').then(({ AsmEditor }) => {
+      if (gone) return;
+      made = new AsmEditor(
+        host,
+        untrack(() => text),
+        hooks,
+      );
+      view = made;
+    });
     return () => {
-      v.destroy();
+      gone = true;
+      made?.destroy();
       view = null;
     };
   });
@@ -133,7 +135,7 @@
       // Our own load just saved this text: keep the editor (and its undo history) as is.
       if (sameChip && t && t.source === text) return;
       text = t ? startingText(t) : '';
-      view?.setState(makeState(text));
+      view?.load(text);
     });
   });
 
@@ -196,17 +198,7 @@
       if (lines.has(l.line)) continue;
       lines.set(l.line, `${hex2(l.addr)}: ${listingText(l.bytes)}`);
     }
-    const docLines = v.state.doc.lines;
-    const diags: CmDiagnostic[] = r.diagnostics
-      .filter((d) => d.line >= 1 && d.line <= docLines)
-      .map((d) => {
-        const line = v.state.doc.line(d.line);
-        const from = d.from !== undefined ? Math.min(line.to, line.from + d.from) : line.from;
-        const to = d.to !== undefined ? Math.min(line.to, line.from + d.to) : line.to;
-        return { from, to: Math.max(from, to), severity: d.severity, message: d.message };
-      });
-    v.dispatch({ effects: setListing.of(lines) });
-    v.dispatch(setDiagnostics(v.state, diags));
+    v.showResults(lines, r.diagnostics);
   });
 
   const breakLines = $derived.by(() => {
@@ -217,7 +209,7 @@
     return set;
   });
   $effect(() => {
-    view?.dispatch({ effects: setBreakLines.of(breakLines) });
+    view?.setBreakLines(breakLines);
   });
 
   /** The line being executed: only when the chip holds this program. */
@@ -233,11 +225,8 @@
     const running = sim.running;
     const v = view;
     if (!v) return;
-    v.dispatch({ effects: setPcLine.of({ line, running }) });
     // Follow the program while stepping (not while running: it would jump about).
-    if (line && !running && line <= v.state.doc.lines) {
-      v.dispatch({ effects: EditorView.scrollIntoView(v.state.doc.line(line).from, { y: 'nearest' }) });
-    }
+    v.setPcLine(line, running, !running);
   });
 
   function toggleBreak(line: number): void {
@@ -323,7 +312,7 @@
     if (!target) return;
     code.keep(target.id, null);
     text = startingText(target);
-    view?.setState(makeState(text));
+    view?.load(text);
   }
 
   function openExample(e: Event): void {
@@ -334,13 +323,13 @@
     const before = text;
     text = ex.source;
     code.keep(target.id, text);
-    view?.setState(makeState(text));
+    view?.load(text);
     toast(`${ex.title}: ${ex.summary}`, 'info', 7000, {
       label: 'Undo',
       run: () => {
         text = before;
         if (target) code.keep(target.id, before === target.source ? null : before);
-        view?.setState(makeState(text));
+        view?.load(text);
       },
     });
   }
@@ -413,6 +402,12 @@
 </div>
 
 <style>
+  .editor:empty::before {
+    content: 'Loading the editor…';
+    display: block;
+    padding: 8px 12px;
+    color: var(--ui-text-dim);
+  }
   .code {
     height: 100%;
     display: flex;

@@ -39,6 +39,10 @@ class Sfx {
     this.enabled = on;
   }
 
+  get isEnabled(): boolean {
+    return this.enabled;
+  }
+
   setVolume(v: number): void {
     this.volume = Math.min(1, Math.max(0, v));
     if (this.master && this.ctx) this.master.gain.setValueAtTime(this.volume * 0.5, this.ctx.currentTime);

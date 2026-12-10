@@ -38,13 +38,13 @@ The engine never touches the DOM, so the same code runs in the worker, in unit t
 | `src/ui/board/`                            | The board canvas: geometry, routing, camera, pixel-art sprites, renderer and the pointer/keyboard controller |
 | `src/ui/state/`                            | The edited board (`doc`), undoable commands, edits, custom chips, My chips, zoom levels, saving, sharing     |
 | `src/ui/sandbox/`                          | The sandbox screen: canvas, parts drawer, inspector, top bar, tool dock, Microcode Lab, close-ups            |
-| `src/ui/code/`                             | The CodeMirror assembly mode: highlighting, machine-code gutter, lint, breakpoints, current line             |
+| `src/ui/code/`                             | The CodeMirror assembly mode and `AsmEditor`, the facade the code panel loads on first use                   |
 | `src/content/`                             | Field Guide entries and their text format, scenarios, challenges and their checkers, discoveries             |
 | `src/ui/guide/`, `src/ui/challenges/`      | The Field Guide browser and the Challenges page (with the discoveries collection)                            |
 | `src/ui/narrate/`, `src/ui/discover/`      | "What's happening?" narration and discovery spotting: pure TypeScript fed by the frames                      |
 | `src/ui/`                                  | Other screens: boot screen, start menu, settings                                                             |
 | `src/boards/`, `src/programs/`             | Prebuilt boards and the example assembly programs they run                                                   |
-| `src/styles/`, `src/assets/`, `src/audio/` | Palette, pixel font and icons, chiptune sound effects                                                        |
+| `src/styles/`, `src/assets/`, `src/audio/` | Palette, pixel font and icons, chiptune sound effects and the Sound Chip player                              |
 
 ## From board to running machine
 
@@ -268,6 +268,24 @@ severity, the parts involved, a title, an explanation and usually a fix. Run-tim
 diagnostics are counted rather than repeated, and their text is only built when shown, so
 a fault that fires a million times a second costs almost nothing.
 
+## Sound, loading and access
+
+- **Sound.** `src/audio/sfx.ts` synthesises every effect with oscillators and 1-bit noise; nothing is
+  recorded. The Sound Chip's writes travel to the UI as `SoundEvent`s in each frame, timestamped in
+  simulated time; `src/audio/chip.ts` plays them through the same `AudioContext`, one voice per chip,
+  spread over the frame at the current speed so a melody keeps its rhythm. `soundWatch.svelte.ts` adds
+  the machine's other noises: a crackle when a short circuit appears, the power dying when a supply
+  trips, and a tick per edge for clocks at 8 Hz or slower.
+- **Loading.** Only the start menu is in the first download. `App.svelte` imports every other page
+  with `import()` on first visit, so the engine, the board and the guide arrive with the sandbox, and
+  the code panel loads CodeMirror (the largest library) only when an editor is first shown.
+- **Keyboard.** `[` and `]` visit parts, Enter moves into the Inspector, and each pin there has a
+  button that starts a wire and, on another part, finishes it: the same `connect` edit a mouse drag
+  makes. The first pin stays marked on the board while you pick the second.
+- **Small screens.** Under 560 px wide the sandbox opens with a "best on a bigger screen" note
+  (once a visit); looking around anyway closes the tool dock so the board gets the screen, and the
+  bars scroll sideways. Tablets get the full sandbox with touch panning and pinch zoom.
+
 ## Testing
 
 - **Unit tests** (Vitest) drive the engine directly: the assembler, microcode, every CPU
@@ -287,9 +305,13 @@ a fault that fires a million times a second costs almost nothing.
   board, each challenge solved (and failed in the ways people fail it, with the right
   message), the narrator's sentences for real running machines, and discovery spotting
   from real frames and board edits.
+  Phase 8 checks that every palette keeps text, coloured messages and button labels at
+  WCAG AA contrast.
 - **End-to-end tests** (Playwright) click through the app in a real browser: boot, settings,
   the tools (assemble and load an example, stop at a breakpoint, record the CPU buses,
-  stick and repair a wire, open the Microcode Lab) and the learning layers (a Field Guide
-  Try it, a challenge check, narration, a discovery).
+  stick and repair a wire, open the Microcode Lab), the learning layers (a Field Guide
+  Try it, a challenge check, narration, a discovery) and access: wiring two parts with
+  the keyboard alone, the phone notice, a name on every button and link, and Continue
+  on the start menu.
 - `npm run lint`, `npm run check` (svelte-check and `tsc`) and `npm run build` run in CI on
   every push.

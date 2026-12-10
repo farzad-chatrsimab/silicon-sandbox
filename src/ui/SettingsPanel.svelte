@@ -1,7 +1,22 @@
 <script lang="ts">
   import { sfx } from '../audio/sfx';
+  import { CHALLENGES } from '../content/challenges';
   import { THEMES, THEME_IDS } from '../styles/palette';
+  import { challenges } from './state/challenge.svelte';
+  import { discoveries } from './state/discoveries.svelte';
   import { settings } from './state/settings.svelte';
+  import { toast } from './state/toast.svelte';
+
+  /** Forgetting progress asks twice: it can't be undone. */
+  let confirming = $state(false);
+
+  function forgetProgress(): void {
+    discoveries.forget();
+    challenges.forgetBests();
+    confirming = false;
+    sfx.play('remove');
+    toast('Discoveries and challenge results forgotten. A fresh start!', 'info');
+  }
 
   function seg<T extends string>(key: 'motion' | 'numberFormat' | 'wireStyle', value: T): void {
     (settings.data as unknown as Record<string, unknown>)[key] = value;
@@ -14,7 +29,11 @@
     <legend>Sound</legend>
     <label class="row">
       <input type="checkbox" bind:checked={settings.data.sound} onchange={() => sfx.unlock()} />
-      <span>Chiptune sound effects</span>
+      <span>Chiptune sound effects and the Sound Chip</span>
+    </label>
+    <label class="row">
+      <input type="checkbox" bind:checked={settings.data.clockTicks} disabled={!settings.data.sound} />
+      <span>Tick along with slow clocks (8 Hz or less)</span>
     </label>
     <label class="row">
       <span class="label">Volume</span>
@@ -132,8 +151,24 @@
     </div>
   </fieldset>
 
+  <fieldset>
+    <legend>Your progress</legend>
+    <p class="progress">
+      <b>{discoveries.count}</b> of {discoveries.total} discoveries found · <b>{challenges.solved}</b> of
+      {CHALLENGES.length} challenges solved. Kept in this browser only; your boards are separate.
+    </p>
+    <div class="row">
+      {#if confirming}
+        <span>Forget all of it? This can't be undone.</span>
+        <button class="btn btn-sm btn-danger" onclick={forgetProgress}>Yes, forget it</button>
+        <button class="btn btn-sm" onclick={() => (confirming = false)}>Keep it</button>
+      {:else}
+        <button class="btn btn-sm" onclick={() => (confirming = true)}>Forget my progress…</button>
+      {/if}
+    </div>
+  </fieldset>
   <div class="row end">
-    <button class="btn" onclick={() => settings.reset()}>Reset to defaults</button>
+    <button class="btn" onclick={() => settings.reset()}>Reset settings to defaults</button>
   </div>
 </div>
 
@@ -165,6 +200,13 @@
   }
   .row.end {
     justify-content: flex-end;
+  }
+  .progress {
+    margin: 0;
+    color: var(--ui-text-dim);
+  }
+  .progress b {
+    color: var(--ui-text);
   }
   .label {
     min-width: 120px;

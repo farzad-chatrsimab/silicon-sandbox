@@ -374,4 +374,19 @@
       display: none;
     }
   }
+  /* Phones: every button stays reachable by swiping the bar sideways. */
+  @media (max-width: 560px) {
+    .topbar {
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .topbar > :global(*) {
+      flex-shrink: 0;
+    }
+    .pop {
+      position: fixed;
+      top: calc(var(--topbar-h) + 6px);
+      left: 12px;
+    }
+  }
 </style>

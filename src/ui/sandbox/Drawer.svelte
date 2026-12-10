@@ -173,9 +173,22 @@
     });
   }
 
+  /** How well a card's name matches the search: lower is better. */
+  function rank(c: Card, q: string): number {
+    const name = c.name.toLowerCase();
+    if (name === q) return 0;
+    if (name.startsWith(q)) return 1;
+    if (q.split(/\s+/).every((t) => name.includes(t))) return 2;
+    // Only its description or category mention the words.
+    return 3;
+  }
+
   function searchKey(e: KeyboardEvent): void {
     if (e.key === 'Enter' && filtered.length) {
-      const card = filtered[0]!;
+      // The best match, not just the first in the list ("input switch" is the Input Switch,
+      // not the Switch Bank in the Input & output section).
+      const q = query.trim().toLowerCase();
+      const card = filtered.reduce((a, b) => (rank(b, q) < rank(a, q) ? b : a));
       ctl.placeAtCenter(card.type, card.props, undefined, card.chips);
       onpick?.();
     } else if (e.key === 'Escape') {
@@ -190,7 +203,7 @@
     <input
       type="search"
       placeholder="Find a part…"
-      aria-label="Find a part"
+      aria-label="Find a part (Enter puts the best match on the board)"
       bind:value={query}
       onkeydown={searchKey}
     />

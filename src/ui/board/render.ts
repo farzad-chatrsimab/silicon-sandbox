@@ -141,6 +141,8 @@ export interface Overlay {
   /** A part being placed from the drawer. */
   ghost?: { pl: PartLayout; ok: boolean } | null;
   hoverPort?: PortLayout | null;
+  /** The first pin of a wire being made from the keyboard. */
+  anchorPort?: PortLayout | null;
   hoverPart?: string | null;
   hoverWire?: string | null;
   hoverNote?: string | null;
@@ -497,6 +499,22 @@ export function render(ctx: CanvasRenderingContext2D, st: RenderInput): void {
     ctx.strokeRect(sx(t.x) - r - dpr, sy(t.y) - r - dpr, r * 2 + 2 * dpr, r * 2 + 2 * dpr);
     ctx.strokeStyle = color(AMBER);
     ctx.strokeRect(sx(t.x) - r, sy(t.y) - r, r * 2, r * 2);
+  }
+
+  // ---- the first pin of a keyboard wire: a double ring, so it reads apart from the hover box
+  if (overlay.anchorPort) {
+    const t = overlay.anchorPort.tip;
+    const r = Math.max(6 * dpr, z * 0.6);
+    ctx.lineWidth = 2 * dpr;
+    for (const [grow, c] of [
+      [dpr, VOID],
+      [0, LIME],
+      [-3 * dpr, VOID],
+      [-4 * dpr, LIME],
+    ] as const) {
+      ctx.strokeStyle = color(c);
+      ctx.strokeRect(sx(t.x) - r - grow, sy(t.y) - r - grow, (r + grow) * 2, (r + grow) * 2);
+    }
   }
 
   // ---- wire being drawn

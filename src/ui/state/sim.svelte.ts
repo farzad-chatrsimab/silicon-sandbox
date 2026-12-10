@@ -57,6 +57,8 @@ class SimSession {
   debugErrors = $state.raw<string[]>([]);
   /** Called with every frame (the logic analyzer collects its samples here). */
   readonly frameHooks = new Set<(frame: MachineFrame, full: boolean) => void>();
+  /** Names an address for messages (`loop`), when the program has a label there. Set by the debugger. */
+  labelAt: (addr: number) => string | null = () => null;
   /** Every problem: those found by checking the board, then those seen while running. */
   problems = $derived<Diagnostic[]>(
     this.runtime.length ? [...doc.diagnostics, ...this.runtime] : doc.diagnostics,
@@ -164,6 +166,7 @@ class SimSession {
     this.clearLive();
     this.send({ type: 'powerCycle' });
     sfx.play('powerOff');
+    setTimeout(() => sfx.play('powerOn'), 450);
   }
 
   setSpeed(speed: number): void {
@@ -178,6 +181,9 @@ class SimSession {
   live(partId: string, props: Props): void {
     const part = doc.target.parts.find((p) => p.id === partId);
     if (!part) return;
+    // A power switch sounds like one.
+    if (part.type === 'psu' && props.on !== undefined && props.on !== (part.props.on ?? true))
+      sfx.play(props.on ? 'powerOn' : 'powerOff');
     part.props = { ...props };
     doc.touchLive();
     const id = doc.flatId(partId);
@@ -282,6 +288,12 @@ class SimSession {
 
   // ------------------------------------------------------------ incoming
 
+  /** `loop (0x04)` when there's a label, else `0x04`. */
+  private where(addr: number): string {
+    const name = this.labelAt(addr);
+    return name ? `\`${name}\` (0x${hex(addr)})` : `0x${hex(addr)}`;
+  }
+
   private receive(e: RunnerEvent): void {
     switch (e.type) {
       case 'frame':
@@ -294,21 +306,22 @@ class SimSession {
         this.frames++;
         return;
       case 'stopped':
-        if (e.hit)
+        if (e.hit) {
+          const at = this.where(e.hit.addr);
           this.notice =
             e.hit.kind === 'watch'
-              ? `Stopped: something wrote to address 0x${hex(e.hit.addr)}`
+              ? `Stopped: something wrote to address ${at}`
               : e.hit.kind === 'opcode'
-                ? `Stopped before ${e.hit.text ?? 'the instruction'} at 0x${hex(e.hit.addr)}`
+                ? `Stopped before ${e.hit.text ?? 'the instruction'} at ${at}`
                 : e.hit.kind === 'condition'
-                  ? `Stopped: “${e.hit.text}” became true (next instruction at 0x${hex(e.hit.addr)})`
-                  : `Stopped at breakpoint 0x${hex(e.hit.addr)}`;
-        else if (e.reason === 'budget') this.notice = 'Paused: the machine was too busy to keep up.';
+                  ? `Stopped: “${e.hit.text}” became true (next instruction at ${at})`
+                  : `Stopped at breakpoint ${at}`;
+        } else if (e.reason === 'budget') this.notice = 'Paused: the machine was too busy to keep up.';
         sfx.play('discovery');
         if (e.hit) discoveries.discover('breakpoint');
         return;
       case 'halted':
-        this.notice = `The CPU ran HLT and halted at 0x${hex(e.hit.addr)}. Reset to start it again.`;
+        this.notice = `The CPU ran HLT and halted at ${this.where(e.hit.addr)}. Reset to start it again.`;
         return;
       case 'debugErrors':
         this.debugErrors = e.errors;

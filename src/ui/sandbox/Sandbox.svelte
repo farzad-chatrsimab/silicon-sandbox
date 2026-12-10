@@ -11,6 +11,7 @@
   import type { ProbeMark } from '../board/render';
   import Icon from '../components/Icon.svelte';
   import Modal from '../components/Modal.svelte';
+  import PhoneNotice from './PhoneNotice.svelte';
   import Toasts from '../components/Toasts.svelte';
   import GuideBrowser from '../guide/GuideBrowser.svelte';
   import { router } from '../router.svelte';
@@ -27,6 +28,7 @@
   import { sim } from '../state/sim.svelte';
   import { narration } from '../state/narration.svelte';
   import { watchDiscoveries } from '../state/discoveryWatch.svelte';
+  import { watchSound } from '../state/soundWatch.svelte';
   import { toast } from '../state/toast.svelte';
   import { zoom } from '../state/zoom.svelte';
   import AluInside from './AluInside.svelte';
@@ -65,6 +67,10 @@
       focusToken++;
     },
     editNote: () => {
+      inspectorOpen = true;
+      focusToken++;
+    },
+    focusInspector: () => {
       inspectorOpen = true;
       focusToken++;
     },
@@ -429,6 +435,7 @@
     analyzer.start();
     const stopNarrating = narration.start();
     const stopWatching = watchDiscoveries();
+    const stopSounding = watchSound();
     const hide = () => {
       if (document.visibilityState === 'hidden') void flush();
     };
@@ -451,6 +458,7 @@
       window.removeEventListener('resize', resize);
       stopNarrating();
       stopWatching();
+      stopSounding();
     };
   });
 
@@ -541,10 +549,25 @@
       e.preventDefault();
       return;
     }
+    // P: the probe · K: the scissors. From anywhere, not only with the board focused.
+    const tk = e.key.toLowerCase();
+    if (
+      !mod &&
+      !e.altKey &&
+      !e.repeat &&
+      !zoom.lens &&
+      target.tagName !== 'SELECT' &&
+      (tk === 'p' || tk === 'k')
+    ) {
+      e.preventDefault();
+      ctl.setTool(tk === 'p' ? 'probe' : 'cut');
+      return;
+    }
     // Board keys only for the board itself (the analyzer's canvas has keys of its own).
     const onBoard = target === document.body || (target.tagName === 'CANVAS' && !!target.closest('.board'));
     if (!onBoard) {
       if (e.key === 'Escape' && (ctl.placing || ctl.wiring)) ctl.cancel();
+      else if (e.key === 'Escape' && ctl.keyWire) ctl.cancelKeyWire();
       return;
     }
     if (ctl.keyDown(e)) e.preventDefault();
@@ -660,7 +683,12 @@
         {:else if sim.notice}
           <div class="banner" role="status">
             <Icon name="info" size={16} />
-            <span>{sim.notice}</span>
+            <!-- Labels in `backticks` show as code. -->
+            <span>
+              {#each sim.notice.split('`') as piece, i (i)}{#if i % 2}<code>
+                    {piece}
+                  </code>{:else}{piece}{/if}{/each}
+            </span>
             <button
               class="btn btn-sm btn-ghost btn-icon"
               aria-label="Dismiss"
@@ -739,6 +767,7 @@
     onload={() => (ctl.cancel(), (ctl.pendingFit = true), (remix = null))}
   />
   <MicrocodeLab />
+  <PhoneNotice />
   <Modal open={fieldGuide.isOpen} title="Field Guide" large onclose={() => fieldGuide.close()}>
     <GuideBrowser
       id={fieldGuide.id}

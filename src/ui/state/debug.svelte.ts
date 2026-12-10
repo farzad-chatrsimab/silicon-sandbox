@@ -302,3 +302,5 @@ class Debugger {
 }
 
 export const debug = new Debugger();
+// Stop messages name the program's labels.
+sim.labelAt = (addr) => debug.labelAt(addr);

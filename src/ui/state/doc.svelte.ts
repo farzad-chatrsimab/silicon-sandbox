@@ -23,6 +23,7 @@ import { BoardLayout } from '../board/geometry';
 import { syncPins } from './chips';
 import { Batch, History, RemoveItems, SetChipDef, type Command, type ItemIds } from './commands';
 import { settings } from './settings.svelte';
+import { visit } from './visit';
 
 export interface Selection {
   parts: ReadonlySet<string>;
@@ -265,6 +266,7 @@ class BoardDoc {
     this.dirty = false;
     this.dirtySinceSave = false;
     this.loads++;
+    visit.boardOpened = true;
     this.validateNow();
   }
 

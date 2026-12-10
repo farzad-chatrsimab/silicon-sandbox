@@ -28,7 +28,9 @@ test.describe('tinkering tools', () => {
     await expect(debug.getByText('0x07 wait')).toBeVisible();
 
     await page.getByRole('button', { name: 'Run', exact: true }).click();
-    await expect(page.getByText('Stopped at breakpoint 0x07').first()).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText(/Stopped at breakpoint wait \(0x07\)/).first()).toBeVisible({
+      timeout: 15_000,
+    });
   });
 
   test('the logic analyzer records the CPU buses', async ({ page }) => {
