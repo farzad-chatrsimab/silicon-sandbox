@@ -8,6 +8,7 @@ import {
   compileBoard,
   type Board,
   type PartView,
+  type Props,
 } from '../../../src/engine';
 import { computerBoard, type DeviceSpec } from '../../../src/boards/computer';
 import { DISCOVERIES, DIAGNOSTIC_DISCOVERIES, discovery } from '../../../src/content/discoveries';
@@ -53,7 +54,7 @@ const ROW: DeviceSpec[] = [
   { type: 'terminal', label: 'Terminal' },
 ];
 
-const computer = (program: string, hz = 1000, row1 = ROW, psu?: Record<string, unknown>) =>
+const computer = (program: string, hz = 1000, row1 = ROW, psu?: Props) =>
   computerBoard('Test', { hz, program, row1, ...(psu ? { psu } : {}) });
 
 describe('discoveries', () => {

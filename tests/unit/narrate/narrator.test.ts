@@ -7,6 +7,7 @@ import {
   compileBoard,
   type Board,
   type PartView,
+  type Props,
 } from '../../../src/engine';
 import { computerBoard, type DeviceSpec } from '../../../src/boards/computer';
 import { Narrator, aboutRate } from '../../../src/ui/narrate/narrator';
@@ -36,7 +37,7 @@ const DEVICES: DeviceSpec[] = [
   { type: 'leds', label: 'LEDs' },
 ];
 
-const computer = (program: string, hz = 1000, psu?: Record<string, unknown>) =>
+const computer = (program: string, hz = 1000, psu?: Props) =>
   computerBoard('Test', { hz, program, row1: DEVICES, ...(psu ? { psu } : {}) });
 
 describe('the narrator', () => {

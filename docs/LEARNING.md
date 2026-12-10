@@ -21,7 +21,8 @@ a Svelte component (never as raw HTML): blank lines between paragraphs, `## head
 `- lists`, `> callouts`, fenced code blocks, `**bold**`, `_italic_`, `` `code` `` and
 `[[id]]` or `[[id|text]]` links to other entries. A `tryIt.build(b)` function builds the
 setup with a `BoardBuilder`, starting at (0, 0). Unit tests check every link, that every
-part type has an entry and that every Try it setup compiles without errors.
+part and instruction has an entry, and that every Try it setup compiles without errors
+(except the one broken on purpose, for the Problems entry) and runs.
 
 ## Starter scenarios
 
